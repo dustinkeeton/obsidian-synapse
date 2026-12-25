@@ -10,7 +10,8 @@ const EXACT_MATCH_WEIGHT = 0.4;
  * Heavily weights existing directories to minimize new directory creation.
  */
 export class DirectoryMatcher {
-	constructor(private app: App) {}
+	/** `isReserved` folders are never offered as a destination. */
+	constructor(private app: App, private isReserved: (dir: string) => boolean = () => false) {}
 
 	/**
 	 * Score all existing directories against a note's content analysis.
@@ -82,6 +83,9 @@ export class DirectoryMatcher {
 			if (existing !== null) {
 				return { type: 'move', targetDirectory: existing };
 			}
+			if (this.isReservedName(newDir)) {
+				return { type: 'move', targetDirectory: noteDir };
+			}
 			const laneNote = analysis.placement?.kind === 'new-directory'
 				? ` The System 1 lane found no existing folder fits (${(analysis.placement.confidence * 100).toFixed(0)}%).`
 				: '';
@@ -107,6 +111,12 @@ export class DirectoryMatcher {
 		return directories.find(dir => canonicalKey(dir) === key)
 			?? directories.find(dir => canonicalKey(this.getDirectoryName(dir)) === key)
 			?? null;
+	}
+
+	/** True when a reserved folder shares `path`'s canonical key, so creating it would duplicate that folder. */
+	private isReservedName(path: string): boolean {
+		const key = canonicalKey(path);
+		return this.allDirectories().some(dir => this.isReserved(dir) && canonicalKey(dir) === key);
 	}
 
 	/**
@@ -176,9 +186,13 @@ export class DirectoryMatcher {
 	}
 
 	/**
-	 * Collect all directory paths in the vault.
+	 * Collect the vault's directory paths, reserved ones excluded.
 	 */
 	collectDirectories(): string[] {
+		return this.allDirectories().filter(dir => !this.isReserved(dir));
+	}
+
+	private allDirectories(): string[] {
 		const root = this.app.vault.getRoot();
 		const dirs: string[] = [];
 		this.walkFolders(root, dirs);

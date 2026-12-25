@@ -204,4 +204,32 @@ describe('OrganizeStore', () => {
 			expect(mockAdapter.remove).not.toHaveBeenCalled();
 		});
 	});
+
+	describe('followRename', () => {
+		const folder = '.synapse/organize/proposals';
+		let files: Map<string, string>;
+
+		beforeEach(() => {
+			files = new Map();
+			mockAdapter.list.mockImplementation(async () => ({ files: [...files.keys()], folders: [] }));
+			mockAdapter.read.mockImplementation(async (path) => files.get(path) ?? '');
+			mockAdapter.write.mockImplementation(async (path, data) => { files.set(path, data); });
+			mockAdapter.remove.mockImplementation(async (path) => { files.delete(path); });
+		});
+
+		const saved = () => [...files.values()].map((v) => JSON.parse(v) as OrganizeProposal);
+
+		it('points a pending proposal at the moved note under its own file name', async () => {
+			await store.saveProposal(makeProposal());
+			expect(await store.followRename('inbox/test.md', 'done/test.md')).toBe(true);
+			expect(saved()).toEqual([makeProposal({ sourceNotePath: 'done/test.md' })]);
+			expect([...files.keys()]).toEqual([`${folder}/done-test-organize-testid.json`]);
+		});
+
+		it('settles a proposal whose note was moved into the proposed folder by hand', async () => {
+			await store.saveProposal(makeProposal());
+			await store.followRename('inbox/test.md', 'machine-learning/test.md');
+			expect(saved()).toEqual([makeProposal({ status: 'accepted' })]);
+		});
+	});
 });

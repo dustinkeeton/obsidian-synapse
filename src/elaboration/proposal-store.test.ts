@@ -114,7 +114,7 @@ describe('ProposalStore', () => {
 		expect(result[0].id).toBe('p1');
 	});
 
-	it('loadByNote returns only proposals whose sourceNotePath matches exactly', async () => {
+	it('loadForNote returns only proposals whose sourceNotePath matches exactly', async () => {
 		const a1 = makeProposal({ id: 'a1', sourceNotePath: 'notes/a.md' });
 		const a2 = makeProposal({ id: 'a2', sourceNotePath: 'notes/a.md' });
 		const b1 = makeProposal({ id: 'b1', sourceNotePath: 'notes/b.md' });
@@ -128,11 +128,11 @@ describe('ProposalStore', () => {
 			.mockResolvedValueOnce(JSON.stringify(a2))
 			.mockResolvedValueOnce(JSON.stringify(b1));
 
-		const result = await store.loadByNote('notes/a.md');
+		const result = await store.loadForNote('notes/a.md');
 		expect(result.map(p => p.id).sort()).toEqual(['a1', 'a2']);
 	});
 
-	it('loadByNote does not prefix-match a different note that shares a name stem', async () => {
+	it('loadForNote does not prefix-match a different note that shares a name stem', async () => {
 		// 'notes/a.md' must not match 'notes/a-extra.md' — exact path only.
 		const a = makeProposal({ id: 'a', sourceNotePath: 'notes/a.md' });
 		const aExtra = makeProposal({ id: 'a-extra', sourceNotePath: 'notes/a-extra.md' });
@@ -142,7 +142,7 @@ describe('ProposalStore', () => {
 			.mockResolvedValueOnce(JSON.stringify(a))
 			.mockResolvedValueOnce(JSON.stringify(aExtra));
 
-		const result = await store.loadByNote('notes/a.md');
+		const result = await store.loadForNote('notes/a.md');
 		expect(result.map(p => p.id)).toEqual(['a']);
 	});
 
@@ -201,6 +201,17 @@ describe('ProposalStore', () => {
 
 		await store.delete('delete-me');
 		expect(mockAdapter.remove).toHaveBeenCalledOnce();
+	});
+
+	it('gives a new proposal its own id when one that followed its note away holds it', async () => {
+		mockAdapter.list.mockResolvedValue({ files: ['moved.json'], folders: [] });
+		mockAdapter.read.mockResolvedValue(JSON.stringify(makeProposal({ sourceNotePath: 'done/test.md' })));
+
+		const saved = await store.saveNew(makeProposal());
+
+		expect(saved.id).not.toBe('test-id-12345678');
+		expect(JSON.parse(mockAdapter.write.mock.calls[0][1])).toEqual(saved);
+		expect((await store.saveNew(makeProposal({ sourceNotePath: 'done/test.md' }))).id).toBe('test-id-12345678');
 	});
 
 	it('handles empty folder gracefully', async () => {

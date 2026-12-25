@@ -84,6 +84,11 @@ export class TitleModule implements FeatureModule {
 		// No timers or resources to clean up
 	}
 
+	/** Keeps proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	/** Get all pending title proposals (called by main.ts for the unified view). */
 	async getPendingProposals(): Promise<TitleProposal[]> {
 		return this.store.loadPending();
@@ -134,7 +139,7 @@ export class TitleModule implements FeatureModule {
 
 			const proposal: TitleProposal = {
 				id: generateId(),
-				sourceNotePath: filePath,
+				sourceNotePath: file.path,
 				currentTitle: file.basename,
 				proposedTitle: title,
 				trigger: 'untitled',
@@ -222,7 +227,7 @@ export class TitleModule implements FeatureModule {
 
 			const proposal: TitleProposal = {
 				id: generateId(),
-				sourceNotePath: filePath,
+				sourceNotePath: file.path,
 				currentTitle: file.basename,
 				proposedTitle: result.suggestedTitle,
 				trigger: 'content-mismatch',

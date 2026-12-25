@@ -18,6 +18,7 @@ import { ContentAnalyzer } from './content-analyzer';
 import { DirectoryMatcher } from './directory-matcher';
 import { PlacementDecider } from './placement-decider';
 import { canonicalKey, isFuzzyMatch } from './folder-normalize';
+import { isIntakeOwnedFolder } from './intake-folders';
 import { OrganizeStore } from './organize-store';
 import { buildUndoSummaryPath, generateUndoSummary, selectLastRun } from './undo-run';
 import type { SkippedRevert } from './undo-run';
@@ -75,7 +76,7 @@ export class OrganizeModule implements FeatureModule {
 		this.noteQueue = deps.noteQueue;
 		if (shouldAutoAccept) this.shouldAutoAccept = shouldAutoAccept;
 		this.analyzer = new ContentAnalyzer(deps.plugin.app, deps.getSettings, new PlacementDecider(deps.plugin.app, deps.getSettings));
-		this.matcher = new DirectoryMatcher(deps.plugin.app);
+		this.matcher = new DirectoryMatcher(deps.plugin.app, (dir) => isIntakeOwnedFolder(dir, deps.getSettings().intake));
 		this.store = new OrganizeStore(deps.plugin.app, deps.getSettings);
 	}
 
@@ -123,6 +124,11 @@ export class OrganizeModule implements FeatureModule {
 	}
 
 	onunload(): void {}
+
+	/** Keeps pending proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.onViewRefreshNeeded?.();
+	}
 
 	/** Get all pending proposals (for potential future unified view integration). */
 	async getPendingProposals(): Promise<OrganizeProposal[]> {

@@ -418,6 +418,7 @@ type FeatureSettingsKey = 'elaboration' | 'audio' | 'video' | 'image' | 'enrichm
 interface FeatureModule {
   onload(): Promise<void>
   onunload(): void
+  followRename?(oldPath: string, newPath: string): Promise<void>   // #654; repoints stored records at a renamed note or folder; called for disabled modules too
   onViewRefreshNeeded?: (() => Promise<void>) | null   // proposal-sidebar slots; main.ts assigns them only where the slot exists (!== undefined)
   onOpenProposalView?: (() => void) | null
 }
@@ -740,6 +741,7 @@ function scoreLyricsContent(content: string): number
 | `open-scan-folder-picker.ts` | `openScanFolderPicker` | Unified scan-folder picker wrapper over `ScanFolderPickerModal` (root-first sort via `suggestFolders`, so Enter-on-open scans the whole vault); `onChoose(ScanScope)`. Used by main (`fire`) and the elaboration, enrichment, illustrate, summarize, organize, rem folder-scan commands |
 | `open-scan-folder-picker.test.ts` | Tests | Scan folder picker tests |
 | `job-operations.ts` | `JOB_OP_MARKER`, `jobOpId`, `jobIdOf`, `JobOperationLog`, `JobOperation`, `JobOperationState` (barrel `index.ts:78-79`) | Job tagging for public-API jobs (#624): op-id tag helpers + the per-job operation log `NotificationManager.jobOps` keeps; `record` redacts label and message. Imports `redactSecrets` (`./redact`) only |
+| `note-proposal-store.ts` | `NoteProposalStore`, `NoteProposal`, `MovePath`, `isNoteProposal`, `proposalFileStem` | Base class of the elaboration, enrichment, illustrate, organize, title and REM proposal stores (#654): one JSON file per proposal, named from the source path. `followRename(old, new): Promise<boolean>` repoints proposals at a renamed note or parent folder; renames waiting together apply in one pass, and only files whose name starts with the old path are read (`mayMention`). `patch`, `delete` and `followRename` run one at a time and `load*` waits for them, so an accept after a move sees the new path. Overrides: `isLive` (default: pending), `relocate`, `follow`, `mayMention`, `fileName`. Deep dive keeps its own store (#632) |
 | `accept-result.ts` | `AcceptResult`, `AcceptStatus` (types), `acceptApplied`, `acceptNotApplied`, `acceptWrote`, `PROPOSAL_NOT_FOUND`, `PROPOSAL_NOT_PENDING`, `SOURCE_NOTE_MISSING` (barrel `index.ts:76-77`) | Result of every module's `acceptProposal` (#633): status, vault paths written, reason. No imports |
 | `operation-outcome.ts` | `OperationOutcome`, `OperationStatus` (barrel `index.ts:75`, types) | Shared result of a module operation (#624); imports `CacheUse` type only |
 | `scan-scope.ts` | `ScanScope`, `ScanTarget`, `toScanScope`, `scanScopeLabel` | Folder-scan scope model (#589); `ScanScope.jobId` (#624) carries a public-API job id through to the scan's `jobOpId` calls and survives `toScanScope`; processing-source only, candidate/index lookups stay vault-wide via `getIncludedMarkdownFiles` |
@@ -970,7 +972,7 @@ Mid-segment wildcards (e.g. `dir/*.md`) are out of scope for v1 and fall through
 | `findUrls` / `findMarkdownLinks` | summarize/note-scanner, summarize/index, video/note-scanner, elaboration/proposer, enrichment/index (the only URL matchers; no local `URL_REGEX`, #543) |
 | `isEffectivelyEmptyProse` | summarize/index (`collectTargets` note-content gate), elaboration/proposer (`isLinkDominated`) (#544) |
 | `detectPlatform` / `isSupportedUrl` | video/index (`detectPlatform`), transcription/ (unified-modal, caption-strategy, local-extraction-strategy, youtube-captions), summarize (platform gating) — no barrel re-exports them |
-| `ensureFolder` | elaboration/proposal-store, enrichment/enrichment-store, tidy/tidy-store, video/index, organize/index, deep-dive/index, checkpoint-manager |
+| `ensureFolder` | shared/note-proposal-store, tidy/tidy-store, video/index, organize/index, deep-dive/index, checkpoint-manager |
 | `wordCount` | elaboration/detector, deep-dive/index |
 | `readNote` | deep-dive/index |
 | `writeNote` | deep-dive/index, organize/index |
@@ -1007,7 +1009,7 @@ Mid-segment wildcards (e.g. `dir/*.md`) are out of scope for v1 and fall through
 | `decorateCredentialField` | settings-tab (per provider credential row) |
 | `renderFeatureChipSelect` | settings-tab (exclusion rule feature scope editor) |
 | `fireAndForget` | feature modules (non-blocking background operations) |
-| `parseJson` / `isRecord` / `asStringArray` / `readJsonFile` | checkpoint-manager, proposal-store, enrichment-store, and other JSON stores |
+| `parseJson` / `isRecord` / `asStringArray` / `readJsonFile` | checkpoint-manager, note-proposal-store, and other JSON stores |
 | `loadNodeModules` / `assertDesktop` / `shellEnv` | audio/transcriber, video/audio-extractor (yt-dlp/ffmpeg/ffprobe subprocess calls) |
 | `createSettingsSectionContext` | settings-tab (orchestrator) |
 | `findMatchingRule` / `isPathExcluded` | file-utils/getIncludedMarkdownFiles, all feature entry points |

@@ -44,7 +44,8 @@ function constructFeatureModules(deps: ModuleDeps, wiring: ModuleWiring): Featur
 function listFeatureModules(modules: FeatureModules): FeatureModule[]                      // registry order, nulls omitted
 // registry.ts:144
 function loadFeatureModules(modules: FeatureModules, settings: SynapseSettings): Promise<void>   // awaits onload() per enabled module, in order
-// registry.ts:151
+// registry.ts
+function followRenameInModules(modules: FeatureModules, oldPath: string, newPath: string): void   // #654; one vault rename -> every module with `followRename`, disabled ones included (their proposals stay listed); a failing module never holds up the others
 function unloadFeatureModules(modules: FeatureModules): void                               // onunload() in reverse registry order
 ```
 
@@ -71,12 +72,13 @@ function unloadFeatureModules(modules: FeatureModules): void                    
 | File | Exports | Purpose |
 |------|---------|---------|
 | `index.ts` | everything above | Barrel |
-| `registry.ts` | `MODULE_FACTORIES`, `constructFeatureModules`, `listFeatureModules`, `loadFeatureModules`, `unloadFeatureModules`, types | Ordered factory list + lifecycle loops |
-| `registry.test.ts` | Tests | Every `src/<feature>/index.ts` `export class *Module` is constructed by the registry; record key order; desktop gating; `urlTranscriber` wiring; enabled-gated load order; reverse unload; proposal-hook slots |
+| `registry.ts` | `MODULE_FACTORIES`, `constructFeatureModules`, `listFeatureModules`, `loadFeatureModules`, `followRenameInModules`, `unloadFeatureModules`, types | Ordered factory list + lifecycle loops |
+| `registry.test.ts` | Tests | Every `src/<feature>/index.ts` `export class *Module` is constructed by the registry; record key order; desktop gating; `urlTranscriber` wiring; enabled-gated load order; reverse unload; rename dispatch; proposal-hook slots |
+| `follow-renames.test.ts` | Tests | Real modules over an in-memory vault: a pending proposal of each kind still applies after its note moves (#654) |
 
 ## Wiring (main.ts)
 
-`main.ts:68-88` builds `ModuleDeps` and calls `constructFeatureModules`; the `ModuleWiring` closures resolve `SynapsePlugin.urlTranscription` / `synapseRunner`, which `main.ts:92-109` builds right after construction (they only run at operation time). `main.ts:192-196` assigns `onViewRefreshNeeded` / `onOpenProposalView` on every module exposing those slots, then `loadFeatureModules`; `onunload` (`main.ts:294`) calls `unloadFeatureModules`.
+`main.ts:68-88` builds `ModuleDeps` and calls `constructFeatureModules`; the `ModuleWiring` closures resolve `SynapsePlugin.urlTranscription` / `synapseRunner`, which `main.ts:92-109` builds right after construction (they only run at operation time). `main.ts:192-196` assigns `onViewRefreshNeeded` / `onOpenProposalView` on every module exposing those slots, then `loadFeatureModules`; `main.ts` registers the plugin's one proposal `rename` listener, which calls `followRenameInModules`; `onunload` (`main.ts:294`) calls `unloadFeatureModules`.
 
 ## Dependencies
 

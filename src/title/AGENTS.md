@@ -17,6 +17,7 @@ class TitleModule {
 
   onload(): Promise<void>
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>   // #654; called by modules.followRenameInModules; pending proposals follow their note; `relocate` (title-store.ts) redoes `currentTitle`, `contentKey` and `conflictsWith`, and settles one whose title the note now has
   getPendingProposals(): Promise<TitleProposal[]>
   checkTitle(filePath: string, options?: { postOp?: boolean }): Promise<void>   // unqueued router; delegates to one of the two queued checks
   checkUntitled(filePath: string, options?: { postOp?: boolean }): Promise<void>   // queue wrapper over private proposeUntitled (#483)
@@ -44,7 +45,7 @@ Accept results (`AcceptResult`, `shared/accept-result.ts`, #633): `applied` with
 |------|---------------|------|
 | `index.ts` | `TitleModule`, re-exports | Module entry point and public API; per-note queue serialization (private `proposeUntitled`, `proposeFromMismatch`, `applyAccept` are the queue-free cores, #483) |
 | `title-suggester.ts` | `TitleSuggester` | AI title suggestion and mismatch detection |
-| `title-store.ts` | `TitleProposalStore` | JSON persistence in `settings.title.proposalFolderPath` |
+| `title-store.ts` | `TitleProposalStore` | JSON persistence in `settings.title.proposalFolderPath`; extends `NoteProposalStore` (#654) |
 | `content-key.ts` | `titleContentKey` | Deterministic input-keyed dedup hash for proposals (#408) |
 | `backlink-remediation.ts` | `collectInboundLinks`, `rewriteLinkText`, `rewriteContent` | Inbound-link snapshot + display-text-preserving rewrite for accepted renames (#485); folder-qualified links follow the note to its new folder (#581) |
 | `settings-section.ts` | `renderTitleSettings` | Title settings accordion (enabled toggle + duplicate-handling dropdown) (#408) |
@@ -218,7 +219,7 @@ Path exclusion is centralized (#307): `settings.exclusions: ExclusionRule[]` con
 
 ## Dependencies
 
-In: `shared/` (AIClient, NotificationManager, NoteOperationQueue, generateId, readNote, isPathExcluded, reviewAction, trackAiCache, withCacheReport, CacheUse, AIRequestOptions, findAvailableVaultPath, parseFrontmatter, serializeFrontmatter, mergeTags, normalizeFrontmatterTags, contentKey, hashString, ensureFolder, isRecord, readJsonFile, sanitizeAIResponse, stripCodeFences, isUntitled, SettingsSectionContext), `settings.ts` (SynapseSettings interface only — `index.ts:2`, `title-store.ts:2`, `content-key.ts:3`; `TitleDuplicateStrategy` is declared here in `types.ts:15` and type-imported BY `settings.ts:8`), `obsidian` (Plugin, TFile, normalizePath, Setting, App)
+In: `shared/` (AIClient, NotificationManager, NoteOperationQueue, generateId, readNote, isPathExcluded, reviewAction, trackAiCache, withCacheReport, CacheUse, AIRequestOptions, findAvailableVaultPath, parseFrontmatter, serializeFrontmatter, mergeTags, normalizeFrontmatterTags, contentKey, hashString, NoteProposalStore, isNoteProposal, proposalFileStem, sanitizeAIResponse, stripCodeFences, isUntitled, SettingsSectionContext), `settings.ts` (SynapseSettings interface only — `index.ts:2`, `title-store.ts:2`, `content-key.ts:3`; `TitleDuplicateStrategy` is declared here in `types.ts:15` and type-imported BY `settings.ts:8`), `obsidian` (Plugin, TFile, normalizePath, Setting, App)
 
 Out: constructed by `modules/registry.ts:14` (TitleModule); `main.ts:196` wires `title.checkTitle` into the post-op hooks; `views/` (TitleProposal, TitleDuplicateStrategy types); `settings-ui/settings-tab.ts:16` (renderTitleSettings); `settings.ts:8` (TitleDuplicateStrategy type). No feature module imports from `title/`.
 

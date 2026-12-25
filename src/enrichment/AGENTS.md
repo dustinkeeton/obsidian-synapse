@@ -25,6 +25,7 @@ class EnrichmentModule {
 
   onload(): Promise<void>
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>   // #654; called by modules.followRenameInModules; proposals (rejected ones aside, so undo still finds an accepted one) follow their note
 
   enrich(filePath: string, trigger: EnrichmentTrigger, options?: { postOp?: boolean }): Promise<void>  // index.ts:426; postOp suppresses chained-auto-enrich Review toast (#366); queue wrapper over private runEnrichment (#483)
   scanVault(target?: ScanTarget, skipConfirmation?: boolean, onlyFile?: TFile): Promise<number>   // index.ts:230
@@ -104,7 +105,7 @@ Note: `TagVocabularyEntry`, `EnrichmentSettings`, and `EnrichmentWeightSettings`
 | `link-resolver.ts` | `LinkResolver` | Graph-based internal link candidates (link hops, shared tags, folder proximity); merges with topic candidates and drops self-links (#609) |
 | `self-link.ts` | `isSelfLink`, `withoutSelfLinks` | Self-link predicate over path / resolved linkpath (basename / alias only for an unresolved linkpath); used by `mergeTopicCandidates` and `EnrichmentApplier.apply` (#609) |
 | `prompt-builder.ts` | `PromptBuilder` | AI prompts for external link suggestions; frontmatter suggestions with a System 1 `choice` per lane key first when `ai.systemOne` is on (#563) |
-| `enrichment-store.ts` | `EnrichmentStore` | CRUD for enrichment proposal JSON files in the enrichment folder |
+| `enrichment-store.ts` | `EnrichmentStore` | CRUD for enrichment proposal JSON files in the enrichment folder; extends `NoteProposalStore` (#654) |
 | `enrichment-applier.ts` | `EnrichmentApplier` | Applies/undoes accepted enrichments to note content non-destructively via `vault.process` |
 | `settings-section.ts` | `renderEnrichmentSettings` | Settings UI accordion for the enrichment feature (#243) |
 | `*.test.ts` | Co-located Vitest suites | `vault-analyzer`, `weight-calculator`, `metadata-classifier`, `topic-extractor`, `link-resolver`, `prompt-builder`, `enrichment-store`, `enrichment-applier`, `settings-section`, `auto-accept` (#228), `review-toast` (#366), `cache-report` (#527: single-enrich hit/miss, no-enrichment hit, vault-scan aggregate hit/miss), `metadata-classifier.system-one` (#558: toggle off = zero lane calls + identical output, per-category choice shape, uncertain-only fallback, vocabulary guard, probabilities floor, transport/401 fallback), `prompt-builder.system-one` (#563: toggle off = zero lane calls + identical prompt/output, per-key choice shape + 254 cap, confident = no `complete()`, `<new-value>`/no-values keys restricted prompt, sub-floor, list-key merge, vault-value guard, transport fallback) |
@@ -153,7 +154,7 @@ class PromptBuilder {
   suggestFrontmatter(noteContent: string, existingFrontmatter: Record<string, unknown>, aiOpts?: DecisionRequestOptions, vaultValues?: (keys: readonly string[]) => FrontmatterValueIndex): Promise<FrontmatterEnrichment[]>   // :131; lane off or no vaultValues -> unchanged prompt (#527). Lane on -> one choice per LANE_FM_KEYS (:30: category/type/status scalar 'add', topics/related-projects list 'merge') key the note lacks, over its vault values (<= 254, most frequent first) + '<new-value>'; state = body[0:3000] + current frontmatter JSON; partitionByConfidence at ai.systemOne.confidenceFloor; confident existing value -> suggestion (list keys also take other options with probability >= floor); '<new-value>', sub-floor, and no-values keys -> generative prompt restricted to those keys; lane error or no question asked -> full prompt; aiOpts.onSystemOne() when any key was lane-decided; SAFE_FM_KEY + FORBIDDEN_FM_KEYS + existing-key skip apply to both lanes (#563)
 }
 // enrichment-store.ts
-class EnrichmentStore {
+class EnrichmentStore extends NoteProposalStore<EnrichmentProposal> {
   constructor(app: App, getSettings: () => SynapseSettings)
   init(): Promise<void>
   save(proposal: EnrichmentProposal): Promise<void>
@@ -163,6 +164,7 @@ class EnrichmentStore {
   loadForNote(notePath: string): Promise<EnrichmentProposal[]>
   updateStatus(id: string, status: EnrichmentStatus, acceptedItems?: AcceptedItems): Promise<void>
   delete(id: string): Promise<void>
+  followRename(oldPath: string, newPath: string): Promise<boolean>
 }
 // enrichment-applier.ts
 class EnrichmentApplier {
@@ -320,5 +322,5 @@ All under `settings.enrichment` (interface `EnrichmentSettings`, `settings.ts:31
 - Per-note serialization (#483): every note-mutating path acquires the note's `NoteOperationQueue` slot exactly ONCE — `enrich` (`index.ts:455`), the `scanVault` per-file loop (`index.ts:324`), `resumeFromCheckpoint` (`index.ts:161`), the batch auto-accept loops (`index.ts:195`, `index.ts:386`), and `acceptProposal` (`index.ts:589`). All queue SILENTLY (no `onWait`): enrichment is an automatic post-op side effect and review-panel accepts are perceived as immediate. The private cores (`runEnrichment`, `enrichFile`, `acceptSelected`) never re-enter the queue; `maybeAutoAccept` therefore calls `acceptSelected` directly, never `acceptProposal`.
 - Review toast (#366): completion notices attach an optional Review action via `reviewAction({ generated, shouldAutoAccept, openProposalView, postOp })` (`src/shared`), surfaced only when proposals were generated AND enrichment auto-accept is off; `postOp` (chained auto-enrich) suppresses it. Used by `enrich` (`index.ts:476`), `scanVault` (`index.ts:398`), `resumeFromCheckpoint` (`index.ts:205`).
 - Cache report (#527): every finish line goes through `withCacheReport` — single-note (`index.ts:475`, `index.ts:488`), `scanVault` aggregate with unit `'note'` (`index.ts:397`), resume aggregate (`index.ts:204`); one `CacheUse` per note processed, filled via `trackAiCache` on every analyzer call (`index.ts:519`).
-- Proposal JSON filename: `<sanitized-path>-enrich-<8charId>.json`; null bytes and `..` stripped (`enrichment-store.ts:113-121`).
+- Proposal JSON filename: `<sanitized-path>-enrich-<8charId>.json`; null bytes and `..` stripped (`shared/note-proposal-store.ts`, `proposalFileStem`).
 - `VaultAnalyzer` caches invalidate on the `metadataCache 'resolved'` event (`index.ts:88-92`).

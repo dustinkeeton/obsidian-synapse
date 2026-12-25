@@ -1,5 +1,5 @@
 ---
-last-updated: 2026-11-17
+last-updated: 2026-12-25
 ---
 
 # Intake Module
@@ -123,7 +123,7 @@ Off by default (`intake.adoptSharedCaptures`). Targets Obsidian's mobile share r
 - Idempotency: a note carrying `synapse-processed` (boolean `true` or string `'true'`) is never reprocessed; this also suppresses the modify echo from the flag-stamp write.
 - In-flight guard: paths being flushed are tracked in `inFlight` (keyed on originalPath) so the stamp/move rename echo does not re-enter `flush`.
 - Path exclusion: `isPathExcluded(file.path, 'intake', settings)` is checked before scheduling; excluded notes are silently skipped (#307).
-- Primary mover is organize (last pipeline phase inside `fireOnFile`), which relocates a note only under `autoAccept.organize`; otherwise it leaves a pending move / new-directory proposal. `moveWhenDone` is a FALLBACK mover (index.ts:530-537), applied only when organize left the note inside the intake folder (pending proposal / no-op).
+- Primary mover is organize (last pipeline phase inside `fireOnFile`), which relocates a note only under `autoAccept.organize`; otherwise it leaves a pending move / new-directory proposal. `moveWhenDone` is a FALLBACK mover (index.ts:530-537), applied only when organize left the note inside the intake folder (pending proposal / no-op). A pending organize proposal follows the note there (#654), and organize never proposes the intake folder, its capture log or the `moveWhenDone` folder (#655).
 - Stamp-before-move: the processed flag is written before any relocation (`stampProcessed`, index.ts:560) so idempotency survives the move's rename echo.
 - `moveNote` (index.ts:573) uses `fileManager.renameFile` so inbound links stay intact and `ensureFolder` to create the destination.
 - Unqueued by design: stamp/move/breadcrumb writes run after every pipeline phase has released the note's `NoteOperationQueue` slot; `vault.process` callbacks re-derive from fresh content.
