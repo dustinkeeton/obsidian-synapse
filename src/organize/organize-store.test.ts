@@ -204,4 +204,55 @@ describe('OrganizeStore', () => {
 			expect(mockAdapter.remove).not.toHaveBeenCalled();
 		});
 	});
+
+	describe('followRename', () => {
+		const folder = '.synapse/organize/proposals';
+		let files: Map<string, string>;
+
+		beforeEach(() => {
+			files = new Map();
+			mockAdapter.list.mockImplementation(async () => ({ files: [...files.keys()], folders: [] }));
+			mockAdapter.read.mockImplementation(async (path) => files.get(path) ?? '');
+			mockAdapter.write.mockImplementation(async (path, data) => { files.set(path, data); });
+			mockAdapter.remove.mockImplementation(async (path) => { files.delete(path); });
+		});
+
+		const saved = () => [...files.values()].map((v) => JSON.parse(v) as OrganizeProposal);
+
+		it('points a pending proposal at the moved note, leaving one file', async () => {
+			await store.saveProposal(makeProposal());
+			expect(await store.followRename('inbox/test.md', 'done/test.md', new Set())).toBe(true);
+			expect(saved()).toEqual([makeProposal({ sourceNotePath: 'done/test.md' })]);
+			expect([...files.keys()]).toEqual([`${folder}/done-test-organize-testid.json`]);
+		});
+
+		it('follows a renamed parent folder but not a sibling sharing its prefix', async () => {
+			await store.saveProposal(makeProposal({ id: 'aaaaaaaa', sourceNotePath: 'inbox/sub/a.md' }));
+			await store.saveProposal(makeProposal({ id: 'bbbbbbbb', sourceNotePath: 'inbox-old/b.md' }));
+			expect(await store.followRename('inbox', 'capture', new Set())).toBe(true);
+			expect(saved().map((p) => p.sourceNotePath).sort()).toEqual(['capture/sub/a.md', 'inbox-old/b.md']);
+		});
+
+		it('settles a proposal whose note was moved into the proposed folder by hand', async () => {
+			await store.saveProposal(makeProposal());
+			await store.followRename('inbox/test.md', 'machine-learning/test.md', new Set());
+			expect(saved()).toEqual([makeProposal({ status: 'accepted' })]);
+		});
+
+		it('leaves settled and skipped proposals alone', async () => {
+			await store.saveProposal(makeProposal({ id: 'aaaaaaaa', status: 'rejected' }));
+			await store.saveProposal(makeProposal({ id: 'bbbbbbbb' }));
+			expect(await store.followRename('inbox/test.md', 'done/test.md', new Set(['bbbbbbbb']))).toBe(false);
+			expect(saved().map((p) => p.sourceNotePath)).toEqual(['inbox/test.md', 'inbox/test.md']);
+		});
+
+		it('keeps the proposal through a case-only rename on a case-insensitive disk', async () => {
+			const real = (path: string) => [...files.keys()].find((k) => k.toLowerCase() === path.toLowerCase()) ?? path;
+			mockAdapter.write.mockImplementation(async (path, data) => { files.set(real(path), data); });
+			mockAdapter.remove.mockImplementation(async (path) => { files.delete(real(path)); });
+			await store.saveProposal(makeProposal());
+			await store.followRename('inbox/test.md', 'inbox/Test.md', new Set());
+			expect(saved()).toEqual([makeProposal({ sourceNotePath: 'inbox/Test.md' })]);
+		});
+	});
 });

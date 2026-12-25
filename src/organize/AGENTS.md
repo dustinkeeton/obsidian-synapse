@@ -1,5 +1,5 @@
 ---
-last-updated: 2026-11-20
+last-updated: 2026-12-25
 ---
 
 # organize module
@@ -18,6 +18,7 @@ class OrganizeModule {
   suggestDirectory(text: string, aiOpts?: DecisionRequestOptions): Promise<string | null>   // index.ts:83; ContentAnalyzer.resolvePlacement(text, [], '', aiOpts): a placement of kind 'existing' returns its directoryPath (#558); 'keep' or no topics -> null; else topics -> DirectoryMatcher.scoreDirectories; top directoryPath when score >= SUGGEST_DIRECTORY_MIN_SCORE (0.6, index.ts:44), else null; unqueued, no vault write; the registry injects it into deep-dive
   onload(): Promise<void>
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>    // #654; vault 'rename' listener: pending proposals follow their note
   getPendingProposals(): Promise<OrganizeProposal[]>
   resumeFromCheckpoint(checkpoint: Checkpoint): Promise<void>      // index.ts:136
   organizeNote(file: TFile): Promise<OrganizeResult | null>        // index.ts:229
@@ -99,7 +100,7 @@ class PlacementDecider {
   constructor(app: App, getSettings: () => SynapseSettings)   // :50; owns a DecisionClient + DirectoryMatcher (for collectDirectories)
   isAvailable(): boolean                                      // :55; DecisionClient.isEnabled()
   decide(body: string, tags: string[], currentDir: string, aiOpts?: DecisionRequestOptions): Promise<Placement | null>   // :60; null for blank body / no eligible folders other than currentDir; round 1 = one choice per 252 candidateDirectories() minus currentDir, each with a folderRubric, + the three escape options (state = body[0:3000] + "Current folder: <dir | vault root>" + tags); shortlist (:106) = top RUNOFF_SIZE folders by summed first-round probability (zero-mass dropped), coalesced on canonical basename (coalesceByBasename, :196); one runoff choice over the shortlist + the same escapes (skipped when round 1 was a single question over exactly the shortlist); resolve (:130) below; throws on lane errors (ContentAnalyzer falls back)
-  candidateDirectories(): string[]                            // :96; collectDirectories() minus hidden folders (any segment starting with '.') and folders covered by isPathExcluded(dir | dir/note.md, 'organize', settings)
+  candidateDirectories(): string[]                            // :96; collectDirectories() (intake-owned folders already excluded) minus hidden folders (any segment starting with '.') and folders covered by isPathExcluded(dir | dir/note.md, 'organize', settings)
 }
 function folderRubric(folder: TFolder | undefined): string | null   // :179; 'Contains notes: "A", "B"' from up to RUBRIC_TITLES markdown basenames (clipped to RUBRIC_TITLE_CHARS, total <= RUBRIC_MAX_CHARS); null for an empty/unknown folder
 function coalesceByBasename(options: { directoryPath: string; probability: number }[]): same   // :196
@@ -122,7 +123,7 @@ Note: `extractTopics` on `ContentAnalyzer` takes `(body: string, tags: string[])
 
 ```ts
 class DirectoryMatcher {
-  constructor(app: App)
+  constructor(app: App, isReserved?: (dir: string) => boolean)   // reserved folders are never a destination (#655)
   scoreDirectories(analysis: ContentAnalysis): DirectoryScore[]
   determineAction(
     analysis: ContentAnalysis,
@@ -132,7 +133,7 @@ class DirectoryMatcher {
   ): OrganizeAction                // :54; placement.kind 'existing' -> { type: 'move', targetDirectory } before any scoring (#558); candidates exclude noteDir; top candidate >= minScoreThreshold -> move; else (allowNewDirectory && topTopic.confidence >= confidenceThreshold) -> findExistingDirectory(buildDirectoryPath(label)): hit -> move there (noteDir hit = caller no-op), miss -> propose-new-directory (reasoning names the lane when placement.kind is 'new-directory'); else move to noteDir (#565)
   findExistingDirectory(path: string): string | null   // :103; existing folder sharing path's canonicalKey — full path first, then basename; null when none
   scoreDirectory(dirPath: string, analysis: ContentAnalysis, noteDir: string): number   // exact canonical topic match = EXACT_MATCH_BASE 0.4 + 0.4 x confidence (:5; clears 0.6 alone from confidence 0.5 up, #565); partial / path-segment / fuzzy tiers stay weak (max 0.4 x confidence)
-  collectDirectories(): string[]
+  collectDirectories(): string[]   // reserved folders excluded
   buildDirectoryPath(topicLabel: string): string
 }
 ```
@@ -167,6 +168,7 @@ function describeRun(tally: RunTally): string                                   
 | `content-analyzer.ts` | `ContentAnalyzer`, `ResolvedPlacement` | System 1 placement routing (#558) over AI topic extraction from note body, tags, and links |
 | `placement-decider.ts` | `PlacementDecider`, `NEW_DIRECTORY_OPTION`, `KEEP_CURRENT_OPTION`, `NONE_OPTION`, `PLACEMENT_MAJORITY`, `FIRST_ROUND_SUPPORT`, `RUNOFF_SIZE`, `RUBRIC_*`, `folderRubric`, `coalesceByBasename` | System 1 `choice` over rubric-described eligible folders + three escape options, runoff, four-way decision rule (#558) |
 | `directory-matcher.ts` | `DirectoryMatcher` | Scores existing directories; proposes new ones only when the canonical path does not exist (#565); honours `ContentAnalysis.placement` |
+| `intake-folders.ts` | `isIntakeOwnedFolder` | Folders intake owns, passed to `DirectoryMatcher` as `isReserved` (#655) |
 | `folder-normalize.ts` | `singularize`, `canonicalKey`, `editDistance`, `isFuzzyMatch` | Morphology-aware canonical keys for coalescing similar folder names (#172) |
 | `organize-store.ts` | `OrganizeStore` | JSON persistence for proposals and move snapshots; reads legacy proposal files (no `proposalKind`) as `'new-directory'` |
 | `undo-run.ts` | `selectLastRun`, `buildUndoSummaryPath`, `generateUndoSummary`, `RUN_WINDOW_MS` | Pure helpers behind "Undo last organize run" |
@@ -341,6 +343,8 @@ Out: nothing is imported by another feature. `modules/registry.ts:114` wraps `Or
 ## Invariants / Gotchas
 
 - No relocation without a proposal: `organizeFile` never calls `vault.rename`; only `applyAccept` does (via accept or `maybeAutoAccept`). Intake's `moveWhenDone` fallback therefore handles notes that organize only proposed.
+- Pending proposals follow vault renames (#654): `followRename` (one rename at a time) -> `OrganizeStore.followRename` rewrites `sourceNotePath` for a renamed note or parent folder and refreshes the view, so a proposal survives intake's `moveWhenDone` move. A note that lands in its `proposedDirectory` settles the proposal as accepted. Proposals `applyAccept` is moving (`accepting`) and settled ones are left alone. Proposal file names start with the source path; `OrganizeStore.followRename` relies on that to skip unrelated files.
+- Never a destination while `intake.enabled` (#655, `isIntakeOwnedFolder`): the intake folder and everything under it (capture log included), and the `moveWhenDone` folder itself (its subfolders stay eligible). A topic whose new folder would duplicate one keeps the note in place.
 - Double-acceptance guard lives in `applyAccept`, not `acceptProposal`: the proposal is re-loaded inside the queue slot and the call no-ops if `proposal.status !== 'pending'`, so a pre-wait snapshot can never authorize a second move (index.ts:439).
 - Stored paths are re-validated before use with `assertVaultRelativePath` (rejects empty, absolute, `..` segment, null byte): `proposal.proposedDirectory` in `applyAccept` (index.ts:442), `snapshot.originalPath` in `undoOrganize` (index.ts:543) and in the `undoOrganizeRun` loop (index.ts:602, recorded as skipped).
 - `maybeAutoAccept` must call `applyAccept`, never `acceptProposal` — it already runs under the note's queue key (#483) — and passes the live `TFile`. It returns true only when the accept moved the note (`acceptWrote`), so `movedDirectly` / `autoAccepted` are false for a note gone or a destination occupied (#633).

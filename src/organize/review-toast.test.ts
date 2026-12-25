@@ -70,7 +70,7 @@ describe('OrganizeModule Review toast action (#340)', () => {
 		(app.vault as unknown as { rename: ReturnType<typeof vi.fn> }).rename = vi
 			.fn()
 			.mockResolvedValue(undefined);
-		plugin = { app } as unknown as Plugin;
+		plugin = { app, registerEvent: vi.fn() } as unknown as Plugin;
 		settings = structuredClone(DEFAULT_SETTINGS);
 
 		// Distinct ops per phase so we can assert on the generation toast only.

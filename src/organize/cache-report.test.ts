@@ -60,7 +60,7 @@ describe('OrganizeModule cache reporting (#527)', () => {
 
 		mod = new OrganizeModule(
 			makeModuleDeps({
-				plugin: { app } as unknown as Plugin,
+				plugin: { app, registerEvent: vi.fn() } as unknown as Plugin,
 				getSettings: () => settings,
 				notifications: notifications as never,
 				checkpointManager: createMockCheckpointManager() as never,

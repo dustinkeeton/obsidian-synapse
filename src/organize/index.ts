@@ -18,6 +18,7 @@ import { ContentAnalyzer } from './content-analyzer';
 import { DirectoryMatcher } from './directory-matcher';
 import { PlacementDecider } from './placement-decider';
 import { canonicalKey, isFuzzyMatch } from './folder-normalize';
+import { isIntakeOwnedFolder } from './intake-folders';
 import { OrganizeStore } from './organize-store';
 import { buildUndoSummaryPath, generateUndoSummary, selectLastRun } from './undo-run';
 import type { SkippedRevert } from './undo-run';
@@ -58,6 +59,9 @@ export class OrganizeModule implements FeatureModule {
 	private analyzer: ContentAnalyzer;
 	private matcher: DirectoryMatcher;
 	private store: OrganizeStore;
+	/** Proposals whose own move is in progress; followRename leaves them alone. */
+	private readonly accepting = new Set<string>();
+	private renames: Promise<void> = Promise.resolve();
 
 	/**
 	 * Live accessor for the organize auto-accept flag (#228). Wired by main.ts
@@ -75,7 +79,7 @@ export class OrganizeModule implements FeatureModule {
 		this.noteQueue = deps.noteQueue;
 		if (shouldAutoAccept) this.shouldAutoAccept = shouldAutoAccept;
 		this.analyzer = new ContentAnalyzer(deps.plugin.app, deps.getSettings, new PlacementDecider(deps.plugin.app, deps.getSettings));
-		this.matcher = new DirectoryMatcher(deps.plugin.app);
+		this.matcher = new DirectoryMatcher(deps.plugin.app, (dir) => isIntakeOwnedFolder(dir, deps.getSettings().intake));
 		this.store = new OrganizeStore(deps.plugin.app, deps.getSettings);
 	}
 
@@ -90,6 +94,10 @@ export class OrganizeModule implements FeatureModule {
 
 	async onload(): Promise<void> {
 		await this.store.init();
+
+		this.plugin.registerEvent(this.plugin.app.vault.on('rename', (file, oldPath) => {
+			fireAndForget(this.followRename(oldPath, file.path), 'Follow a renamed note with an organize proposal');
+		}));
 
 		this.registrar.register('organize-current-note', this.getSettings().organize.enabled, {
 			editorCallback: async (_editor, ctx) => {
@@ -123,6 +131,18 @@ export class OrganizeModule implements FeatureModule {
 	}
 
 	onunload(): void {}
+
+	/** Keeps pending proposals pointing at a renamed or moved note or folder (#654). Renames apply one at a time. */
+	followRename(oldPath: string, newPath: string): Promise<void> {
+		// Copied now: an accept can finish before this rename's turn comes.
+		const accepting = new Set(this.accepting);
+		const next = this.renames.then(async () => {
+			const changed = await this.store.followRename(normalizePath(oldPath), normalizePath(newPath), accepting);
+			if (changed) await this.onViewRefreshNeeded?.();
+		});
+		this.renames = next.catch(() => undefined);
+		return next;
+	}
 
 	/** Get all pending proposals (for potential future unified view integration). */
 	async getPendingProposals(): Promise<OrganizeProposal[]> {
@@ -475,10 +495,13 @@ export class OrganizeModule implements FeatureModule {
 			};
 			await this.store.saveSnapshot(snapshot);
 
-			// Perform the move
-			await this.plugin.app.vault.rename(file, newPath);
-
-			await this.store.updateProposalStatus(id, 'accepted');
+			this.accepting.add(id);
+			try {
+				await this.plugin.app.vault.rename(file, newPath);
+				await this.store.updateProposalStatus(id, 'accepted');
+			} finally {
+				this.accepting.delete(id);
+			}
 
 			// Batch callers write one summary for the whole run.
 			if (!options?.silent) {

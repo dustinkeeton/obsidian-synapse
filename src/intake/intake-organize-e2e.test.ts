@@ -17,7 +17,7 @@ interface MockAdapter {
 	list: Mock<(folder: string) => Promise<{ files: string[]; folders: string[] }>>;
 }
 interface MockVault {
-	on: Mock<(event: string, cb: (file: ObsidianTFile) => void) => { event: string }>;
+	on: Mock<(event: string, cb: (file: ObsidianTFile, oldPath: string) => void) => { event: string }>;
 	read: Mock<(file: ObsidianTFile) => Promise<string>>;
 	process: Mock<(file: ObsidianTFile, fn: (data: string) => string) => Promise<string>>;
 	create: Mock<(path: string, content: string) => Promise<ObsidianTFile>>;
@@ -130,7 +130,7 @@ describe('intake → real organize handshake (#227)', () => {
 	let settings: SynapseSettings;
 	let store: Map<string, string>;
 	let adapterFiles: Map<string, string>;
-	let handlers: Record<string, (file: ObsidianTFile) => void>;
+	let handlers: Record<string, (file: ObsidianTFile, oldPath: string) => void>;
 	let vault: MockVault;
 	let fileManager: MockFileManager;
 	let organize: OrganizeModule;
@@ -200,17 +200,19 @@ describe('intake → real organize handshake (#227)', () => {
 		};
 
 		const moveInPlace = (file: ObsidianTFile, newPath: string) => {
-			const content = store.get(file.path);
-			store.delete(file.path);
+			const oldPath = file.path;
+			const content = store.get(oldPath);
+			store.delete(oldPath);
 			if (content !== undefined) store.set(newPath, content);
 			// Obsidian mutates the live TFile on rename — mirror that exactly.
 			file.path = newPath;
 			file.name = newPath.split('/').pop() ?? newPath;
 			file.basename = file.name.replace(/\.[^.]+$/, '');
+			handlers.rename?.(file, oldPath);
 		};
 
 		vault = {
-			on: vi.fn((event: string, cb: (file: ObsidianTFile) => void) => {
+			on: vi.fn((event: string, cb: (file: ObsidianTFile, oldPath: string) => void) => {
 				handlers[event] = cb;
 				return { event };
 			}),
@@ -290,7 +292,7 @@ describe('intake → real organize handshake (#227)', () => {
 	function emit(event: string, path: string, content = ''): ObsidianTFile {
 		store.set(path, content);
 		const file = makeFile(path);
-		handlers[event](file);
+		handlers[event](file, path);
 		return file;
 	}
 
@@ -322,8 +324,27 @@ describe('intake → real organize handshake (#227)', () => {
 
 			expect(vault.rename).not.toHaveBeenCalled();
 			const pending = await organize.getPendingProposals();
-			expect(pending).toEqual([expect.objectContaining({ sourceNotePath: 'Inbox/note.md', proposedDirectory: 'Machine Learning', proposalKind: 'move' })]);
+			expect(pending).toEqual([expect.objectContaining({ sourceNotePath: 'Processed/note.md', proposedDirectory: 'Machine Learning', proposalKind: 'move' })]);
 			expect(fileManager.renameFile).toHaveBeenCalledWith(expect.anything(), 'Processed/note.md');
+			expect(store.has('Processed/note.md')).toBe(true);
+
+			await expect(organize.acceptProposal(pending[0].id)).resolves.toMatchObject({ status: 'applied' });
+			expect(store.has('Machine Learning/note.md')).toBe(true);
+			expect(store.has('Processed/note.md')).toBe(false);
+			expect(await organize.getPendingProposals()).toEqual([]);
+			const saved = [...adapterFiles].filter(([path]) => path.startsWith('.synapse/organize/proposals/')).map(([, json]) => JSON.parse(json) as unknown);
+			expect(saved).toEqual([expect.objectContaining({ sourceNotePath: 'Processed/note.md', status: 'accepted' })]);
+		});
+
+		it('never moves a note into the capture log, even when the log folder matches its topic', async () => {
+			await setup(['Inbox', 'Inbox/_captured', 'Processed']);
+			settings.intake.moveWhenDone = 'Processed';
+			ai.topics = [{ label: 'captured', confidence: 0.8 }];
+
+			emit('create', 'Inbox/note.md', 'A quick reminder.');
+			await flushDebounce();
+
+			expect(vault.rename).not.toHaveBeenCalled();
 			expect(store.has('Processed/note.md')).toBe(true);
 		});
 

@@ -86,6 +86,7 @@ describe('relocations into existing folders are proposals', () => {
 		const plugin = {
 			app: {
 				vault: {
+					on: vi.fn(),
 					adapter,
 					rename: renameSpy,
 					createFolder: createFolderSpy,

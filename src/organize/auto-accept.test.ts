@@ -78,6 +78,7 @@ describe('OrganizeModule auto-accept (#228)', () => {
 		mockPlugin = {
 			app: {
 				vault: {
+					on: vi.fn(),
 					read: vi.fn().mockResolvedValue('# Note\n\nMachine learning content.'),
 					rename: renameSpy,
 					createFolder: vi.fn().mockResolvedValue(undefined),

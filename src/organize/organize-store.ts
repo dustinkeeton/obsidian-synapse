@@ -35,6 +35,15 @@ function isOrganizeSnapshot(v: unknown): v is OrganizeSnapshot {
 	);
 }
 
+/** Leading part of a proposal's file name, derived from its source path. */
+function sourceFileStem(path: string): string {
+	return path
+		.replace(/\.md$/, '')
+		.replace(/\//g, '-')
+		.replace(/[\0]/g, '')
+		.replace(/\.\./g, '_');
+}
+
 /**
  * Persists organize proposals and undo snapshots as JSON files.
  * Proposals live in .synapse/organize/proposals/.
@@ -101,6 +110,32 @@ export class OrganizeStore {
 		await this.saveProposal(proposal);
 	}
 
+	/**
+	 * Points pending proposals at a renamed note, or at notes inside a renamed folder. One whose note now sits in
+	 * its proposed folder is marked accepted. Proposals in `skip` are left alone. Returns whether any changed.
+	 */
+	async followRename(oldPath: string, newPath: string, skip: ReadonlySet<string>): Promise<boolean> {
+		// File names start with the source path, so unrelated proposals are never read.
+		const prefix = `${sourceFileStem(oldPath)}-`;
+		let changed = false;
+		for (const filePath of await this.listFiles(this.proposalFolder)) {
+			if (!(filePath.split('/').pop() ?? '').startsWith(prefix)) continue;
+			const proposal = await this.readProposal(filePath);
+			if (!proposal || proposal.status !== 'pending' || skip.has(proposal.id)) continue;
+			const source = proposal.sourceNotePath;
+			if (source !== oldPath && !source.startsWith(`${oldPath}/`)) continue;
+
+			const moved = `${newPath}${source.slice(oldPath.length)}`;
+			if (moved.slice(0, Math.max(0, moved.lastIndexOf('/'))) === proposal.proposedDirectory) {
+				await this.saveProposal({ ...proposal, status: 'accepted' });
+			} else {
+				await this.replaceProposalFile(filePath, { ...proposal, sourceNotePath: moved });
+			}
+			changed = true;
+		}
+		return changed;
+	}
+
 	async deleteProposal(id: string): Promise<void> {
 		const files = await this.listFiles(this.proposalFolder);
 		for (const filePath of files) {
@@ -150,19 +185,24 @@ export class OrganizeStore {
 
 	// ── Helpers ──
 
+	/** Saves `proposal` under its new file name and removes the old file. */
+	private async replaceProposalFile(oldFile: string, proposal: OrganizeProposal): Promise<void> {
+		const newFile = normalizePath(`${this.proposalFolder}/${this.proposalFileName(proposal)}`);
+		// On a case-insensitive disk both names are one file, so removing it last would delete the new copy.
+		const caseOnly = oldFile !== newFile && oldFile.toLowerCase() === newFile.toLowerCase();
+		if (caseOnly) await this.app.vault.adapter.remove(oldFile);
+		await this.saveProposal(proposal);
+		if (!caseOnly && oldFile !== newFile) await this.app.vault.adapter.remove(oldFile);
+	}
+
 	private async readProposal(filePath: string): Promise<OrganizeProposal | null> {
 		const stored = await readJsonFile(this.app.vault.adapter, filePath, isStoredProposal);
 		return stored ? withProposalKind(stored) : null;
 	}
 
 	private proposalFileName(proposal: OrganizeProposal): string {
-		const baseName = proposal.sourceNotePath
-			.replace(/\.md$/, '')
-			.replace(/\//g, '-')
-			.replace(/[\0]/g, '')
-			.replace(/\.\./g, '_');
 		const shortId = proposal.id.slice(0, 8).replace(/[^a-zA-Z0-9]/g, '');
-		return `${baseName}-organize-${shortId}.json`;
+		return `${sourceFileStem(proposal.sourceNotePath)}-organize-${shortId}.json`;
 	}
 
 	private snapshotPath(currentPath: string): string {

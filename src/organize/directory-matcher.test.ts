@@ -483,4 +483,18 @@ describe('DirectoryMatcher', () => {
 			expect(action.type).toBe('propose-new-directory');
 		});
 	});
+
+	describe('reserved folders', () => {
+		const matcher = new DirectoryMatcher(makeMockApp(['Inbox', 'Inbox/_captured', 'cooking']), (dir) => dir.startsWith('Inbox'));
+
+		it('leaves them out of the candidates and the scores', () => {
+			expect(matcher.collectDirectories()).toEqual(['cooking']);
+			expect(matcher.scoreDirectories(makeAnalysis({ topics: [{ label: 'inbox', confidence: 1 }] }))).toEqual([]);
+		});
+
+		it('keeps the note in place rather than proposing a new folder that duplicates one', () => {
+			const analysis = makeAnalysis({ topics: [{ label: 'inbox', confidence: 0.95 }] });
+			expect(matcher.determineAction(analysis)).toEqual({ type: 'move', targetDirectory: 'notes' });
+		});
+	});
 });
