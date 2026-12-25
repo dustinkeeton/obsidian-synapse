@@ -8,7 +8,7 @@ import { CommandRegistrar, auditCommands, listPaletteActions } from './commands'
 import { runFirstRunOnboarding } from './onboarding';
 import { SynapseRunner, buildPostOpHook, buildAutoOrganizeHook } from './pipeline';
 import type { PipelineModuleMap, PostOpHookDeps } from './pipeline';
-import { constructFeatureModules, listFeatureModules, loadFeatureModules, unloadFeatureModules } from './modules';
+import { constructFeatureModules, followRenameInModules, listFeatureModules, loadFeatureModules, unloadFeatureModules } from './modules';
 import type { FeatureModules } from './modules';
 import {
 	openScanFolderPicker, NotificationManager, ActivityLog, CheckpointManager, NoteOperationQueue, TranscriptCache,
@@ -187,6 +187,7 @@ export default class SynapsePlugin extends Plugin {
 			const view = this.app.workspace.getLeavesOfType(SYNAPSE_ACTIONS_VIEW_TYPE)[0]?.view;
 			if (view instanceof SynapseActionsView) view.refresh();
 		}));
+		this.registerEvent(this.app.vault.on('rename', (file, oldPath) => followRenameInModules(modules, oldPath, file.path)));
 		registerPropertiesAutoFold(this, getSettings);
 
 		for (const module of listFeatureModules(modules)) {

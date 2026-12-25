@@ -1,6 +1,7 @@
 export {
 	MODULE_FACTORIES,
 	constructFeatureModules,
+	followRenameInModules,
 	listFeatureModules,
 	loadFeatureModules,
 	unloadFeatureModules,

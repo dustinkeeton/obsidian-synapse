@@ -81,7 +81,6 @@ describe('OrganizeModule batch dedup (#172)', () => {
 		mockPlugin = {
 			app: {
 				vault: {
-					on: vi.fn(),
 					read: vi.fn().mockResolvedValue('# Note\n\nbody'),
 					rename: vi.fn().mockResolvedValue(undefined),
 					createFolder: vi.fn().mockResolvedValue(undefined),

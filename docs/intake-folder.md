@@ -68,7 +68,7 @@ All settings live under **Settings → Synapse → Intake Folder** (see issue #1
 | **Intake folder** | text | `Inbox` | The folder Synapse watches. Notes here (and in its subfolders) are processed; everything else is ignored. Leaving it blank watches *nothing* -- Synapse never falls back to scanning the whole vault. |
 | **Adopt shared captures** | toggle | off | Also watch newly *created* notes at the vault root and move any whose body is a single video/audio/article link into the intake folder (#455). Catches mobile share-sheet captures when the default new-note location isn't the intake folder. |
 | **Mark processed in frontmatter** | toggle | on | Stamps `synapse-processed: true` on each note after handling so it is never reprocessed. See [Idempotency](#idempotency). |
-| **Move when done (fallback)** | text | *(blank)* | Where to move a note that organize did not file. Organize only suggests a folder unless its **Auto-accept** is on, so with auto-accept off every note goes here; its suggestion stays in the proposal sidebar and still works after the move. Blank = leave the note in the intake folder. The folder is created if it doesn't exist, and inbound links are preserved on the move. |
+| **Move when done (fallback)** | text | *(blank)* | Where to move a note that organize did not file. Organize only suggests a folder unless its **Auto-accept** is on, so with auto-accept off every note goes here; its suggestions stay in the proposal sidebar and still work after the move. Blank = leave the note in the intake folder. The folder is created if it doesn't exist, and inbound links are preserved on the move. |
 
 ---
 

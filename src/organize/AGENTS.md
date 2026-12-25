@@ -18,7 +18,7 @@ class OrganizeModule {
   suggestDirectory(text: string, aiOpts?: DecisionRequestOptions): Promise<string | null>   // index.ts:83; ContentAnalyzer.resolvePlacement(text, [], '', aiOpts): a placement of kind 'existing' returns its directoryPath (#558); 'keep' or no topics -> null; else topics -> DirectoryMatcher.scoreDirectories; top directoryPath when score >= SUGGEST_DIRECTORY_MIN_SCORE (0.6, index.ts:44), else null; unqueued, no vault write; the registry injects it into deep-dive
   onload(): Promise<void>
   onunload(): void
-  followRename(oldPath: string, newPath: string): Promise<void>    // #654; vault 'rename' listener: pending proposals follow their note
+  followRename(oldPath: string, newPath: string): Promise<void>    // #654; called by modules.followRenameInModules; pending proposals follow their note
   getPendingProposals(): Promise<OrganizeProposal[]>
   resumeFromCheckpoint(checkpoint: Checkpoint): Promise<void>      // index.ts:136
   organizeNote(file: TFile): Promise<OrganizeResult | null>        // index.ts:229
@@ -170,7 +170,7 @@ function describeRun(tally: RunTally): string                                   
 | `directory-matcher.ts` | `DirectoryMatcher` | Scores existing directories; proposes new ones only when the canonical path does not exist (#565); honours `ContentAnalysis.placement` |
 | `intake-folders.ts` | `isIntakeOwnedFolder` | Folders intake owns, passed to `DirectoryMatcher` as `isReserved` (#655) |
 | `folder-normalize.ts` | `singularize`, `canonicalKey`, `editDistance`, `isFuzzyMatch` | Morphology-aware canonical keys for coalescing similar folder names (#172) |
-| `organize-store.ts` | `OrganizeStore` | JSON persistence for proposals and move snapshots; reads legacy proposal files (no `proposalKind`) as `'new-directory'` |
+| `organize-store.ts` | `OrganizeStore` | JSON persistence for proposals (the private `OrganizeProposalFiles`, a `NoteProposalStore`) and move snapshots; reads legacy proposal files (no `proposalKind`) as `'new-directory'` |
 | `undo-run.ts` | `selectLastRun`, `buildUndoSummaryPath`, `generateUndoSummary`, `RUN_WINDOW_MS` | Pure helpers behind "Undo last organize run" |
 | `run-summary.ts` | `RunTally`, `emptyTally`, `tallyResult`, `describeRun` | Scan / resume counters and finish wording |
 | `settings-section.ts` | `renderOrganizeSettings` | Settings UI renderer |
@@ -343,7 +343,7 @@ Out: nothing is imported by another feature. `modules/registry.ts:114` wraps `Or
 ## Invariants / Gotchas
 
 - No relocation without a proposal: `organizeFile` never calls `vault.rename`; only `applyAccept` does (via accept or `maybeAutoAccept`). Intake's `moveWhenDone` fallback therefore handles notes that organize only proposed.
-- Pending proposals follow vault renames (#654): `followRename` (one rename at a time) -> `OrganizeStore.followRename` rewrites `sourceNotePath` for a renamed note or parent folder and refreshes the view, so a proposal survives intake's `moveWhenDone` move. A note that lands in its `proposedDirectory` settles the proposal as accepted. Proposals `applyAccept` is moving (`accepting`) and settled ones are left alone. Proposal file names start with the source path; `OrganizeStore.followRename` relies on that to skip unrelated files.
+- Pending proposals follow vault renames (#654, `shared/note-proposal-store.ts`), so a proposal survives intake's `moveWhenDone` move. A note that lands in its `proposedDirectory` settles the proposal as accepted.
 - Never a destination while `intake.enabled` (#655, `isIntakeOwnedFolder`): the intake folder and everything under it (capture log included), and the `moveWhenDone` folder itself (its subfolders stay eligible). A topic whose new folder would duplicate one keeps the note in place.
 - Double-acceptance guard lives in `applyAccept`, not `acceptProposal`: the proposal is re-loaded inside the queue slot and the call no-ops if `proposal.status !== 'pending'`, so a pre-wait snapshot can never authorize a second move (index.ts:439).
 - Stored paths are re-validated before use with `assertVaultRelativePath` (rejects empty, absolute, `..` segment, null byte): `proposal.proposedDirectory` in `applyAccept` (index.ts:442), `snapshot.originalPath` in `undoOrganize` (index.ts:543) and in the `undoOrganizeRun` loop (index.ts:602, recorded as skipped).

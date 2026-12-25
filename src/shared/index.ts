@@ -73,6 +73,8 @@ export type { ModuleDeps, FeatureModule, FeatureSettingsKey } from './feature-mo
 export { FolderPickerModal } from './folder-picker-modal';
 export { openScanFolderPicker } from './open-scan-folder-picker';
 export type { OperationOutcome, OperationStatus } from './operation-outcome';
+export { isNoteProposal, NoteProposalStore, proposalFileStem } from './note-proposal-store';
+export type { MovePath, NoteProposal } from './note-proposal-store';
 export { acceptApplied, acceptNotApplied, acceptWrote, PROPOSAL_NOT_FOUND, PROPOSAL_NOT_PENDING, SOURCE_NOTE_MISSING } from './accept-result';
 export type { AcceptResult, AcceptStatus } from './accept-result';
 export { JOB_OP_MARKER, jobOpId, jobIdOf, JobOperationLog } from './job-operations';

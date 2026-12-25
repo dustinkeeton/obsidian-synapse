@@ -212,7 +212,7 @@ describe('OrganizeModule with the System 1 lane (#558)', () => {
 		complete = vi.spyOn(AIClient.prototype, 'complete').mockResolvedValue(TOPICS);
 		mod = new OrganizeModule(
 			makeModuleDeps({
-				plugin: { app, registerEvent: vi.fn() } as unknown as Plugin,
+				plugin: { app } as unknown as Plugin,
 				getSettings: () => settings,
 				notifications: notifications as never,
 				checkpointManager: createMockCheckpointManager() as never,

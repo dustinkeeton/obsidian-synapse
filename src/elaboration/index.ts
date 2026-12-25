@@ -118,6 +118,11 @@ export class ElaborationModule implements FeatureModule {
 		}
 	}
 
+	/** Keeps proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	/** Get all pending proposals (called by main.ts for the unified view). */
 	async getPendingProposals(): Promise<Proposal[]> {
 		return this.store.loadPending();
@@ -152,7 +157,7 @@ export class ElaborationModule implements FeatureModule {
 			detection.reasons,
 			this.getSettings()
 		);
-		const existing = await this.store.loadByNote(detection.notePath);
+		const existing = await this.store.loadForNote(detection.notePath);
 
 		if (existing.some(p => p.contentKey === key && (p.status === 'pending' || p.status === 'accepted'))) {
 			return { skip: true, reason: 'duplicate' };
@@ -174,10 +179,10 @@ export class ElaborationModule implements FeatureModule {
 		const guard = await this.guardProposal(detection);
 		if (guard.skip) return { proposal: null, autoAccepted: false, cacheUse };
 
-		const proposal = await this.proposer.generate(detection, guard.key, trackAiCache(cacheUse));
-		if (!proposal) return { proposal: null, autoAccepted: false, cacheUse };
+		const generated = await this.proposer.generate(detection, guard.key, trackAiCache(cacheUse));
+		if (!generated) return { proposal: null, autoAccepted: false, cacheUse };
 
-		await this.store.save(proposal);
+		const proposal = await this.store.saveNew(generated);
 		return { proposal, autoAccepted: await this.maybeAutoAccept(proposal, true), cacheUse };
 	}
 
@@ -459,14 +464,14 @@ export class ElaborationModule implements FeatureModule {
 					return done(true, message);
 				}
 
-				const proposal = await this.proposer.generate(result, guard.key, combineAIOptions(trackAiCache(cacheUse), ai));
-				if (!proposal) {
+				const generated = await this.proposer.generate(result, guard.key, combineAIOptions(trackAiCache(cacheUse), ai));
+				if (!generated) {
 					// generate() returns null after it has already notified why
 					// (unreadable links or an empty AI rewrite).
 					op.finish('No proposal created');
 					return done(false, 'No proposal created');
 				}
-				await this.store.save(proposal);
+				const proposal = await this.store.saveNew(generated);
 				// Review action only when the proposal stays pending — auto-accept
 				// (applied right after) leaves nothing to review (#366).
 				const message = withCacheReport('Proposal generated', [cacheUse]);
@@ -571,8 +576,8 @@ export class ElaborationModule implements FeatureModule {
 			this.notifications.success('Proposal accepted');
 			await this.refreshView();
 		}
-		this.onProposalAccepted?.(proposal.sourceNotePath, { sourceUrls: extractUrls(body), producedRegion: { kind: 'whole-note' } });
-		return acceptApplied([proposal.sourceNotePath]);
+		this.onProposalAccepted?.(file.path, { sourceUrls: extractUrls(body), producedRegion: { kind: 'whole-note' } });
+		return acceptApplied([file.path]);
 	}
 
 	/**

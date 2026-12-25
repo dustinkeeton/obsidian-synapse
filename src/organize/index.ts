@@ -59,9 +59,6 @@ export class OrganizeModule implements FeatureModule {
 	private analyzer: ContentAnalyzer;
 	private matcher: DirectoryMatcher;
 	private store: OrganizeStore;
-	/** Proposals whose own move is in progress; followRename leaves them alone. */
-	private readonly accepting = new Set<string>();
-	private renames: Promise<void> = Promise.resolve();
 
 	/**
 	 * Live accessor for the organize auto-accept flag (#228). Wired by main.ts
@@ -94,10 +91,6 @@ export class OrganizeModule implements FeatureModule {
 
 	async onload(): Promise<void> {
 		await this.store.init();
-
-		this.plugin.registerEvent(this.plugin.app.vault.on('rename', (file, oldPath) => {
-			fireAndForget(this.followRename(oldPath, file.path), 'Follow a renamed note with an organize proposal');
-		}));
 
 		this.registrar.register('organize-current-note', this.getSettings().organize.enabled, {
 			editorCallback: async (_editor, ctx) => {
@@ -132,16 +125,9 @@ export class OrganizeModule implements FeatureModule {
 
 	onunload(): void {}
 
-	/** Keeps pending proposals pointing at a renamed or moved note or folder (#654). Renames apply one at a time. */
-	followRename(oldPath: string, newPath: string): Promise<void> {
-		// Copied now: an accept can finish before this rename's turn comes.
-		const accepting = new Set(this.accepting);
-		const next = this.renames.then(async () => {
-			const changed = await this.store.followRename(normalizePath(oldPath), normalizePath(newPath), accepting);
-			if (changed) await this.onViewRefreshNeeded?.();
-		});
-		this.renames = next.catch(() => undefined);
-		return next;
+	/** Keeps pending proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.onViewRefreshNeeded?.();
 	}
 
 	/** Get all pending proposals (for potential future unified view integration). */
@@ -495,13 +481,10 @@ export class OrganizeModule implements FeatureModule {
 			};
 			await this.store.saveSnapshot(snapshot);
 
-			this.accepting.add(id);
-			try {
-				await this.plugin.app.vault.rename(file, newPath);
-				await this.store.updateProposalStatus(id, 'accepted');
-			} finally {
-				this.accepting.delete(id);
-			}
+			// Perform the move
+			await this.plugin.app.vault.rename(file, newPath);
+
+			await this.store.updateProposalStatus(id, 'accepted');
 
 			// Batch callers write one summary for the whole run.
 			if (!options?.silent) {

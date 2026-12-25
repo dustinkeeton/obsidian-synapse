@@ -151,6 +151,11 @@ export class IllustrateModule implements FeatureModule {
 
 	onunload(): void {}
 
+	/** Keeps proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	async getPendingProposals(): Promise<IllustrateProposal[]> {
 		return this.store.loadPending();
 	}

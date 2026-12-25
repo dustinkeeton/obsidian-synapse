@@ -15,11 +15,12 @@ class ElaborationModule {
   constructor(deps: ModuleDeps, shouldAutoAccept?: () => boolean)   // index.ts:53; #504 bundle (plugin, getSettings, notifications, checkpointManager, registrar, noteQueue)
   onload(): Promise<void>
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>   // #654; called by modules.followRenameInModules; pending proposals follow their note; `relocate` (proposal-store.ts) redoes `contentKey` so a rescan still dedups
   getPendingProposals(): Promise<Proposal[]>
   resumeFromCheckpoint(checkpoint: Checkpoint): Promise<void>
   scanVault(target?: ScanTarget, skipConfirmation?: boolean, onlyFile?: TFile): Promise<number>   // per-note queue slot around each generateForBatch (#483)
   scanNote(file: TFile, userInvoked?: boolean, job?: ElaborationJobOptions): Promise<ElaborationOutcome>   // queue wrapper over private generateForNote (#483); outcome mirrors the toast (#623); job (#626): op id jobOpId(`scan-<path>`, job), job.ai joined into the proposer's calls
-  acceptProposal(id: string, editedContent?: string, options?: { silent?: boolean; onStale?: 'confirm' | 'skip' | 'replace' }): Promise<AcceptResult>   // shared/accept-result (#633); queue wrapper over private applyProposal (#483); rewrites the note body (#552); applied with [sourceNotePath] only when rewritten
+  acceptProposal(id: string, editedContent?: string, options?: { silent?: boolean; onStale?: 'confirm' | 'skip' | 'replace' }): Promise<AcceptResult>   // shared/accept-result (#633); queue wrapper over private applyProposal (#483); rewrites the note body (#552); applied with [note path] only when rewritten
   rejectProposal(id: string): Promise<void>
   onProposalAccepted: ((filePath: string, ctx?: SourceContext) => void) | null
   onViewRefreshNeeded: (() => Promise<void>) | null
@@ -89,7 +90,7 @@ function renderElaborationSettings(ctx: SettingsSectionContext): void
 | `index.ts` | `ElaborationModule`, type re-exports, `renderElaborationSettings` | Orchestrator: commands, scan flows, accept (body rewrite + stale-body guard, #552)/reject, checkpoints, auto-accept, per-note queue serialization (private `generateForNote`, `generateForBatch`, `applyProposal`, #483) |
 | `detector.ts` | `PlaceholderDetector` | Local stub detection; path + tag exclusions |
 | `proposer.ts` | `ProposalGenerator`, `proposalContentKey`, `DEFAULT_CONTEXT_BUDGET_CHARS` | AI full-body rewrite generation (prompt gets the body with frontmatter stripped); deterministic content-key dedup; title/backlink/link/tag/image/external context under a char budget + anti-fabrication guards |
-| `proposal-store.ts` | `ProposalStore` | CRUD for proposal JSON in `elaboration.proposalFolderPath` (default `.synapse/proposals`); `loadByNote` for dedup lookups |
+| `proposal-store.ts` | `ProposalStore` | CRUD for proposal JSON in `elaboration.proposalFolderPath` (default `.synapse/proposals`); `loadForNote` for dedup lookups; `saveNew` gives a proposal a fresh id when one that followed its note away still holds the hashed id; extends `NoteProposalStore` (#654) |
 | `image-analyzer.ts` | `ImageAnalyzer`, `ImageAnalysis`, `MAX_IMAGES_PER_NOTE` | Multi-modal image analysis for proposal context |
 | `settings-section.ts` | `renderElaborationSettings` | Settings accordion renderer |
 | `rewrite-accept.test.ts` | Tests | #552 accept path: body rewrite with/without frontmatter (byte-identical block, no spurious `---`), no callout/marker in output, echoed-frontmatter drop, stale-body guard (confirm / cancel / silent skip / onStale skip + replace / batch count), `scanNote` outcome (proposal id; written path under auto-accept), new key after a rewrite, legacy `insertionPoint: 'append'` files still load |
@@ -226,7 +227,7 @@ Accept is a rewrite (#552): the note body is replaced by the proposal's body; su
 1. `skipped` if the proposal is missing or `proposal.status !== 'pending'` (double-accept guard); `failed` ("Source note no longer exists") if the note is missing: info notice unless silent, proposal rejected, view refreshed.
 2. Stale-body guard (index.ts:542): `vault.read(file)` is compared byte-for-byte with `proposal.originalContent` (the full file as `cachedRead` at generation). On mismatch the action is `options.onStale ?? (options.silent ? 'skip' : 'confirm')` (index.ts:543, #623): `replace` writes without asking (`api.proposals.accept(..., { force: true })`), `skip` -> `conflict` ("The note changed since the proposal was generated"), proposal stays `pending`, nothing written; `confirm` -> `ConfirmModal` (index.ts:546; title "Note changed since this proposal was generated", confirm label "Replace", dismissal = cancel) and only an explicit confirm continues (dismissal -> `skipped`). The modal is awaited outside `vault.process` while holding the note's queue slot.
 3. `vault.process(file, d => raw + body)` (index.ts:561): `raw` is `splitRawFrontmatter(d).raw` (the leading `---` block byte-for-byte, `''` when absent -- never re-serialised, never added); `body` is `sanitizeRewrittenBody(editedContent ?? proposedAdditions)` (index.ts:644) = `stripCodeFences(sanitizeAIResponse(...))`, a model-echoed leading frontmatter block dropped, `trimEnd()` + exactly one `\n`; then `stripUnresolvedLinks(body, metadataCache, file.path, { keep })` with `keep` = `wikilinkTargets(d)` (links already in the note) + links in `editedContent` that are not in `proposedAdditions` (user-typed, index.ts:556-559) (#581).
-4. `store.updateStatus(id,'accepted')`, Notice + refresh unless `options.silent`, then `onProposalAccepted?.(sourceNotePath, { sourceUrls: extractUrls(previousContent), producedRegion: { kind: 'whole-note' } })`; return `applied` with `[sourceNotePath]`.
+4. `store.updateStatus(id,'accepted')`, Notice + refresh unless `options.silent`, then `onProposalAccepted?.(file.path, { sourceUrls: extractUrls(previousContent), producedRegion: { kind: 'whole-note' } })`; return `applied` with `[file.path]`.
 
 `maybeAutoAccept` returns `acceptWrote(applyProposal(...))`: batch auto-accept passes `silent: true`, so a stale note is skipped and left pending and the "Auto-accepted N" summary counts only real rewrites; single-note auto-accept passes `silent: false` and therefore gets the modal on a stale note.
 
@@ -310,7 +311,7 @@ Via `CommandRegistrar.register(...)` in `onload()`; all gated on `elaboration.en
 | `wordCount`, `isPathExcluded`, `matchesExcludeTag`, `getIncludedMarkdownFiles` | `../shared` | detector.ts |
 | `AIClient`, `sanitizeAIResponse`, `stripCodeFences`, `isTwitterUrl`, `fetchTweetContent`, `isRedditUrl`, `fetchRedditContent`, `fetchArticleContent`, `linkLoadError`, `NotificationManager`, `isGenericTitle`, `hashString`, `contentKey`, `wrapUntrusted`, `redactError`, `isPathExcluded`, `findUrls`, `isEffectivelyEmptyProse`, `splitRawFrontmatter` | `../shared` | proposer.ts |
 | `AIClient`, `arrayBufferToBase64`, `NotificationManager`, `preprocessImage`, `redactError` (+ types `AIRequestOptions`, `ContentBlock`) | `../shared` | image-analyzer.ts:2-3 |
-| `ensureFolder`, `isRecord`, `readJsonFile` | `../shared` | proposal-store.ts |
+| `NoteProposalStore`, `isNoteProposal`, `proposalFileStem`, `generateId` | `../shared` | proposal-store.ts |
 | type `SettingsSectionContext` | `../shared` | settings-section.ts |
 | `CommandRegistrar`, `isInFlow` | `../commands` | index.ts |
 

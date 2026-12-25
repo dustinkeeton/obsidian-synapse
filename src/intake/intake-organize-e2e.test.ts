@@ -269,6 +269,7 @@ describe('intake → real organize handshake (#227)', () => {
 			() => settings.autoAccept.organize // off by default: a proposal never moves the note
 		);
 		await organize.onload();
+		handlers.rename = (file, oldPath) => void organize.followRename(oldPath, file.path);
 
 		deps = {
 			// THE handshake: intake's pipeline phase IS the real organize module.

@@ -5,11 +5,12 @@ import { Platform } from '../__mocks__/obsidian';
 import { DEFAULT_SETTINGS } from '../settings';
 import type { SynapseSettings } from '../settings';
 import { NoteOperationQueue } from '../shared';
-import type { ModuleDeps } from '../shared';
+import type { FeatureModule, ModuleDeps } from '../shared';
 import { createMockCheckpointManager, createMockPlugin, makeSettings } from '../__test-utils__/mock-factories';
 import {
 	MODULE_FACTORIES,
 	constructFeatureModules,
+	followRenameInModules,
 	listFeatureModules,
 	loadFeatureModules,
 	unloadFeatureModules,
@@ -119,6 +120,19 @@ describe('module registry', () => {
 		expect(withSlots).toEqual(
 			['DeepDiveModule', 'ElaborationModule', 'EnrichmentModule', 'IllustrateModule', 'OrganizeModule', 'RemModule', 'TitleModule']
 		);
+	});
+
+	it('hands a vault rename to every proposal module, past one that fails (#654)', () => {
+		const { modules } = build();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const followers = listFeatureModules(modules).filter((m) => m.followRename !== undefined);
+		expect(followers.map((m) => m.constructor.name).sort()).toEqual(
+			['DeepDiveModule', 'ElaborationModule', 'EnrichmentModule', 'IllustrateModule', 'OrganizeModule', 'RemModule', 'TitleModule']
+		);
+		const spies = followers.map((m, i) =>
+			vi.spyOn(m as Required<FeatureModule>, 'followRename').mockImplementation(async () => { if (i === 0) throw new Error('disk full'); }));
+		followRenameInModules(modules, 'Inbox/a.md', 'Done/a.md');
+		for (const spy of spies) expect(spy).toHaveBeenCalledExactlyOnceWith('Inbox/a.md', 'Done/a.md');
 	});
 
 	it('reads pending proposals from every proposal module that was never loaded (#605)', async () => {
