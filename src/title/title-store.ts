@@ -9,6 +9,9 @@ function isTitleProposal(v: unknown): v is TitleProposal {
 }
 
 export class TitleProposalStore extends NoteProposalStore<TitleProposal> {
+	/** Proposal id -> path its running accept renames the note to. */
+	private readonly accepting = new Map<string, string>();
+
 	constructor(app: App, private getSettings: () => SynapseSettings) {
 		super(app, isTitleProposal);
 	}
@@ -21,11 +24,25 @@ export class TitleProposalStore extends NoteProposalStore<TitleProposal> {
 		await this.patch(id, { status });
 	}
 
+	async setConflict(id: string, conflictsWith: string): Promise<void> {
+		await this.patch(id, { conflictsWith });
+	}
+
+	/** Runs an accept's rename; the rename event then settles the proposal instead of moving it along as pending. */
+	async whileAccepting<R>(id: string, newPath: string, accept: () => Promise<R>): Promise<R> {
+		this.accepting.set(id, newPath);
+		try {
+			return await accept();
+		} finally {
+			this.accepting.delete(id);
+		}
+	}
+
 	/** A note that now has the proposed title settles the proposal; otherwise the collision hint is redone for the new folder. */
 	protected async relocate(proposal: TitleProposal, newPath: string): Promise<TitleProposal> {
 		const slash = newPath.lastIndexOf('/');
 		const currentTitle = newPath.slice(slash + 1).replace(/\.md$/, '');
-		if (currentTitle === proposal.proposedTitle) return { ...proposal, status: 'accepted' };
+		if (currentTitle === proposal.proposedTitle || this.accepting.get(proposal.id) === newPath) return { ...proposal, status: 'accepted' };
 		const target = normalizePath(`${newPath.slice(0, slash + 1)}${proposal.proposedTitle}.md`);
 		return {
 			...proposal,

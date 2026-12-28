@@ -1,6 +1,8 @@
 import { App, TFolder } from 'obsidian';
+import type { SynapseSettings } from '../settings';
 import { ContentAnalysis, DirectoryScore, OrganizeAction } from './types';
 import { canonicalKey, isFuzzyMatch } from './folder-normalize';
+import { configuredIntakeFolders, isIntakeOwnedFolder } from './intake-folders';
 
 const EXACT_MATCH_BASE = 0.4;
 const EXACT_MATCH_WEIGHT = 0.4;
@@ -10,8 +12,8 @@ const EXACT_MATCH_WEIGHT = 0.4;
  * Heavily weights existing directories to minimize new directory creation.
  */
 export class DirectoryMatcher {
-	/** `isReserved` folders are never offered as a destination. */
-	constructor(private app: App, private isReserved: (dir: string) => boolean = () => false) {}
+	/** Folders the intake settings own are never offered as a destination (#655). */
+	constructor(private app: App, private getIntake?: () => SynapseSettings['intake']) {}
 
 	/**
 	 * Score all existing directories against a note's content analysis.
@@ -113,10 +115,10 @@ export class DirectoryMatcher {
 			?? null;
 	}
 
-	/** True when a reserved folder shares `path`'s canonical key, so creating it would duplicate that folder. */
+	/** True when a new folder at `path` would be or duplicate an intake folder, which intake may not have created yet. */
 	private isReservedName(path: string): boolean {
 		const key = canonicalKey(path);
-		return this.allDirectories().some(dir => this.isReserved(dir) && canonicalKey(dir) === key);
+		return !!this.getIntake && configuredIntakeFolders(this.getIntake()).some(dir => canonicalKey(dir) === key);
 	}
 
 	/**
@@ -189,14 +191,11 @@ export class DirectoryMatcher {
 	 * Collect the vault's directory paths, reserved ones excluded.
 	 */
 	collectDirectories(): string[] {
-		return this.allDirectories().filter(dir => !this.isReserved(dir));
-	}
-
-	private allDirectories(): string[] {
 		const root = this.app.vault.getRoot();
 		const dirs: string[] = [];
 		this.walkFolders(root, dirs);
-		return dirs;
+		const intake = this.getIntake?.();
+		return intake ? dirs.filter(dir => !isIntakeOwnedFolder(dir, intake)) : dirs;
 	}
 
 	/**

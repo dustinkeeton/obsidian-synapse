@@ -71,7 +71,7 @@ describe('pending proposals after their note moves (#654)', () => {
 		modules = constructFeatureModules(makeModuleDeps({
 			plugin: { app: { vault, metadataCache } } as unknown as Plugin,
 			getSettings: () => settings,
-			notifications: { info: vi.fn(), success: vi.fn(), notifyError: vi.fn() } as never,
+			notifications: { info: vi.fn(), success: vi.fn(), notifyError: vi.fn(), trackInProgress: () => () => {} } as never,
 			checkpointManager: createMockCheckpointManager() as never,
 			registrar: { register: vi.fn() } as never,
 			noteQueue: new NoteOperationQueue(),
@@ -179,6 +179,51 @@ describe('pending proposals after their note moves (#654)', () => {
 		expect((await modules.title.getPendingProposals())[0].conflictsWith).toBe('Done/Alpha.md');
 		rename(NEW, 'Later/Stub.md');
 		expect((await modules.title.getPendingProposals())[0].conflictsWith).toBeUndefined();
+	});
+
+	it('redoes the title dedup key when the note was renamed and moved at once', async () => {
+		seedTitle();
+		rename(OLD, 'Inbox/Draft.md');
+		rename('Inbox/Draft.md', 'Done/Draft.md');
+		const [proposal] = await modules.title.getPendingProposals();
+		expect(proposal.sourceNotePath).toBe('Done/Draft.md');
+		expect(proposal.contentKey).toBe(titleContentKey('Done/Draft.md', BODY, 'Draft', 'content-mismatch', settings));
+	});
+
+	it.each([
+		['content-mismatch' as const, OLD, NEW, 'Stub'],
+		['untitled' as const, 'Inbox/Untitled.md', 'Done/Untitled.md', 'Untitled'],
+	])('keys a new title proposal (%s) to where the note is once the AI answers', async (trigger, from, to, title) => {
+		addNote(from, BODY);
+		const { file } = notes.get(from)!;
+		const answer = async () => {
+			rename(from, to);
+			file.path = to;
+			return { isMismatch: true, suggestedTitle: 'Alpha', title: 'Alpha', reasoning: 'r' };
+		};
+		Object.assign(modules.title['suggester'], { suggestTitle: answer, checkTitleMismatch: answer });
+		await modules.title.checkTitle(from);
+		const [proposal] = await modules.title.getPendingProposals();
+		expect(proposal).toMatchObject({ sourceNotePath: to, contentKey: titleContentKey(to, BODY, title, trigger, settings) });
+	});
+
+	it('renames once when a colliding title is accepted twice', async () => {
+		addNote('Inbox/Alpha.md', '');
+		seedTitle();
+		const accept = () => modules.title.acceptProposal('p1', { resolution: 'iterate' });
+		let second: ReturnType<typeof accept> | undefined;
+		const remediate = vi.fn(async () => { second ??= accept(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+		Object.assign(modules.title, { remediateBacklinks: remediate });
+		expect(await accept()).toEqual({ status: 'applied', written: ['Inbox/Alpha-1.md'] });
+		expect((await second)?.status).toBe('skipped');
+		expect([...notes.keys()].sort()).toEqual(['Inbox/Alpha-1.md', 'Inbox/Alpha.md']);
+	});
+
+	it('moves other REM proposals past a malformed one', async () => {
+		records.set('.synapse/rem/broken.json', JSON.stringify({ id: 'p0', sourceNotePath: OLD, status: 'pending' }));
+		seedRem();
+		rename(OLD, NEW);
+		expect((await modules.rem.getPendingProposals()).map((p) => p.sourceNotePath)).toEqual([NEW]);
 	});
 
 	it('follows a rename by hand, and settles a title the note now has', async () => {

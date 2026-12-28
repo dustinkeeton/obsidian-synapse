@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from 'obsidian';
 import { isNoteProposal, NoteProposalStore, proposalFileStem, type NoteProposal } from './note-proposal-store';
 
@@ -17,6 +17,11 @@ class ThingStore extends NoteProposalStore<NoteProposal> {
 		return `${proposalFileStem(p.sourceNotePath)}-thing-${p.id}.json`;
 	}
 
+	protected relocate(p: NoteProposal, newPath: string): NoteProposal {
+		if (p.id === 'bad') throw new Error('malformed');
+		return { ...p, sourceNotePath: newPath };
+	}
+
 	setStatus(id: string, status: string): Promise<void> {
 		return this.patch(id, { status });
 	}
@@ -32,6 +37,7 @@ describe('NoteProposalStore', () => {
 	let key: (path: string) => string;
 
 	beforeEach(() => {
+		vi.restoreAllMocks();
 		files = new Map();
 		reads = [];
 		lists = 0;
@@ -42,6 +48,7 @@ describe('NoteProposalStore', () => {
 			list: async () => { lists++; return { files: [...files.keys()], folders: [] }; },
 			read: async (path: string) => { reads.push(path); return files.get(key(path)) ?? ''; },
 			write: async (path: string, data: string) => {
+				await new Promise((resolve) => setTimeout(resolve, 1));
 				if (failWrites) throw new Error('disk full');
 				files.set(key(path), data);
 			},
@@ -103,6 +110,52 @@ describe('NoteProposalStore', () => {
 		await store.save(thing('a', 'Inbox/note.md'));
 		await store.followRename('Inbox/note.md', 'Inbox/Note.md');
 		expect(await paths()).toEqual({ a: 'Inbox/Note.md' });
+	});
+
+	it('keeps the proposal when the write of a case-only rename fails', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await store.save(thing('a', 'Inbox/note.md'));
+		failWrites = true;
+		expect(await store.followRename('Inbox/note.md', 'Inbox/Note.md')).toBe(false);
+		expect(await paths()).toEqual({ a: 'Inbox/note.md' });
+	});
+
+	it('still finds and updates a proposal after a case-only rename, on a case-sensitive disk too', async () => {
+		await store.save(thing('a', 'Inbox/note.md'));
+		await store.followRename('Inbox/note.md', 'Inbox/Note.md');
+		await store.setStatus('a', 'pending');
+		await store.followRename('Inbox/Note.md', 'Done/Note.md');
+		expect(await store.loadAll()).toEqual([thing('a', 'Done/Note.md')]);
+	});
+
+	it('applies a rename to a proposal still being saved', async () => {
+		await Promise.all([store.save(thing('a', 'Inbox/Note.md')), store.followRename('Inbox/Note.md', 'Done/Note.md')]);
+		expect(await paths()).toEqual({ a: 'Done/Note.md' });
+	});
+
+	it('applies a rename to a proposal saved while an earlier rename waits', async () => {
+		await Promise.all([
+			store.followRename('Other.md', 'Else.md'),
+			store.save(thing('a', 'Inbox/Note.md')),
+			store.followRename('Inbox/Note.md', 'Done/Note.md'),
+		]);
+		expect(await paths()).toEqual({ a: 'Done/Note.md' });
+	});
+
+	it('leaves a proposal alone when its note ends up where it was', async () => {
+		await store.save(thing('a', 'Inbox/Note.md'));
+		const results = await Promise.all([store.followRename('Inbox/Note.md', 'Tmp.md'), store.followRename('Tmp.md', 'Inbox/Note.md')]);
+		expect(results).toEqual([false, false]);
+		expect(await paths()).toEqual({ a: 'Inbox/Note.md' });
+	});
+
+	it('moves the other proposals when one cannot follow', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await store.save(thing('bad', 'Inbox/A.md'));
+		await store.save(thing('b', 'Inbox/B.md'));
+		expect(await store.followRename('Inbox', 'Done')).toBe(true);
+		expect(await paths()).toEqual({ bad: 'Inbox/A.md', b: 'Done/B.md' });
+		expect(warn).toHaveBeenCalledOnce();
 	});
 
 	it('keeps working after a failed write', async () => {

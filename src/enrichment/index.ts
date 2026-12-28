@@ -369,13 +369,14 @@ export class EnrichmentModule implements FeatureModule {
 					if (!proposal) continue;
 
 					// Merge new-note candidates into existing internal links
-					proposal.result.internalLinks =
-						this.linkResolver.mergeTopicCandidates(
+					await this.store.updateResult(id, {
+						...proposal.result,
+						internalLinks: this.linkResolver.mergeTopicCandidates(
 							extras,
 							proposal.result.internalLinks,
 							notePath
-						);
-					await this.store.save(proposal);
+						),
+					});
 				}
 			}
 

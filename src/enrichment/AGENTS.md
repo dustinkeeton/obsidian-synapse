@@ -163,6 +163,7 @@ class EnrichmentStore extends NoteProposalStore<EnrichmentProposal> {
   loadPending(): Promise<EnrichmentProposal[]>
   loadForNote(notePath: string): Promise<EnrichmentProposal[]>
   updateStatus(id: string, status: EnrichmentStatus, acceptedItems?: AcceptedItems): Promise<void>
+  updateResult(id: string, result: EnrichmentProposal['result']): Promise<void>
   delete(id: string): Promise<void>
   followRename(oldPath: string, newPath: string): Promise<boolean>
 }

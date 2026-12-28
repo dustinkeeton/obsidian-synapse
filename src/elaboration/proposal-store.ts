@@ -22,15 +22,19 @@ export class ProposalStore extends NoteProposalStore<Proposal> {
 	}
 
 	/** Saves a generated proposal. Ids hash the note path, so one that moved away may still hold this id. */
-	async saveNew(proposal: Proposal): Promise<Proposal> {
-		const holder = await this.load(proposal.id);
-		const saved = holder && holder.sourceNotePath !== proposal.sourceNotePath ? { ...proposal, id: generateId() } : proposal;
-		await this.save(saved);
-		return saved;
+	saveNew(proposal: Proposal): Promise<Proposal> {
+		return this.exclusive(async () => {
+			const holder = await this.find(proposal.id);
+			const sameNote = holder?.proposal.sourceNotePath === proposal.sourceNotePath;
+			const saved = holder && !sameNote ? { ...proposal, id: generateId() } : proposal;
+			await this.write(holder && sameNote ? holder.file : this.filePath(saved), saved);
+			return saved;
+		});
 	}
 
 	/** The dedup key covers the note path, so it is redone; else a rescan would propose the same rewrite again. */
 	protected relocate(proposal: Proposal, newPath: string): Proposal {
+		if (!proposal.contentKey) return { ...proposal, sourceNotePath: newPath };
 		const key = (path: string) => proposalContentKey(path, proposal.originalContent, proposal.detectionReasons, this.getSettings());
 		const current = proposal.contentKey === key(proposal.sourceNotePath);
 		return { ...proposal, sourceNotePath: newPath, contentKey: current ? key(newPath) : proposal.contentKey };

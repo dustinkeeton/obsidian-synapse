@@ -25,6 +25,10 @@ export class EnrichmentStore extends NoteProposalStore<EnrichmentProposal> {
 		await this.patch(id, { status, ...(acceptedItems ? { acceptedItems } : {}) });
 	}
 
+	async updateResult(id: string, result: EnrichmentProposal['result']): Promise<void> {
+		await this.patch(id, { result });
+	}
+
 	/** Undo finds an accepted proposal by its note's path. */
 	protected isLive(proposal: EnrichmentProposal): boolean {
 		return proposal.status !== 'rejected';

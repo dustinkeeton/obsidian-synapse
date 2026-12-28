@@ -1,11 +1,12 @@
 import type { App } from 'obsidian';
 import type { SynapseSettings } from '../settings';
-import { isNoteProposal, NoteProposalStore, proposalFileStem } from '../shared';
+import { isNoteProposal, isRecord, NoteProposalStore, proposalFileStem } from '../shared';
 import type { MovePath } from '../shared';
 import type { RemProposal, RemProposalStatus } from './types';
 
 function isRemProposal(v: unknown): v is RemProposal {
-	return isNoteProposal(v);
+	return isNoteProposal(v) && 'candidates' in v && Array.isArray(v.candidates)
+		&& v.candidates.every((c) => isRecord(c) && typeof c.targetPath === 'string');
 }
 
 /** Persists REM proposals as JSON files. */

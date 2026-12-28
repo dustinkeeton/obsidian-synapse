@@ -123,7 +123,7 @@ Note: `extractTopics` on `ContentAnalyzer` takes `(body: string, tags: string[])
 
 ```ts
 class DirectoryMatcher {
-  constructor(app: App, isReserved?: (dir: string) => boolean)   // reserved folders are never a destination (#655)
+  constructor(app: App, getIntake?: () => SynapseSettings['intake'])   // folders intake owns are never a destination (#655)
   scoreDirectories(analysis: ContentAnalysis): DirectoryScore[]
   determineAction(
     analysis: ContentAnalysis,
@@ -168,7 +168,7 @@ function describeRun(tally: RunTally): string                                   
 | `content-analyzer.ts` | `ContentAnalyzer`, `ResolvedPlacement` | System 1 placement routing (#558) over AI topic extraction from note body, tags, and links |
 | `placement-decider.ts` | `PlacementDecider`, `NEW_DIRECTORY_OPTION`, `KEEP_CURRENT_OPTION`, `NONE_OPTION`, `PLACEMENT_MAJORITY`, `FIRST_ROUND_SUPPORT`, `RUNOFF_SIZE`, `RUBRIC_*`, `folderRubric`, `coalesceByBasename` | System 1 `choice` over rubric-described eligible folders + three escape options, runoff, four-way decision rule (#558) |
 | `directory-matcher.ts` | `DirectoryMatcher` | Scores existing directories; proposes new ones only when the canonical path does not exist (#565); honours `ContentAnalysis.placement` |
-| `intake-folders.ts` | `isIntakeOwnedFolder` | Folders intake owns, passed to `DirectoryMatcher` as `isReserved` (#655) |
+| `intake-folders.ts` | `isIntakeOwnedFolder`, `configuredIntakeFolders` | Folders intake owns, and the configured ones whether or not they exist yet; used by `DirectoryMatcher` (#655) |
 | `folder-normalize.ts` | `singularize`, `canonicalKey`, `editDistance`, `isFuzzyMatch` | Morphology-aware canonical keys for coalescing similar folder names (#172) |
 | `organize-store.ts` | `OrganizeStore` | JSON persistence for proposals (the private `OrganizeProposalFiles`, a `NoteProposalStore`) and move snapshots; reads legacy proposal files (no `proposalKind`) as `'new-directory'` |
 | `undo-run.ts` | `selectLastRun`, `buildUndoSummaryPath`, `generateUndoSummary`, `RUN_WINDOW_MS` | Pure helpers behind "Undo last organize run" |

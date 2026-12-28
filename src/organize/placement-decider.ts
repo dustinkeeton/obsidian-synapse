@@ -5,7 +5,6 @@ import { DecisionClient, MAX_CHOICE_OPTIONS, choice, isPathExcluded } from '../s
 import type { ChoiceAnswer, ChoiceQuestion, DecisionRequestOptions } from '../shared';
 import { DirectoryMatcher } from './directory-matcher';
 import { canonicalKey } from './folder-normalize';
-import { isIntakeOwnedFolder } from './intake-folders';
 import type { Placement } from './types';
 
 /** Choice option for "no existing folder fits; create one"; `<` cannot appear in a vault folder name. */
@@ -50,7 +49,7 @@ export class PlacementDecider {
 
 	constructor(private readonly app: App, private readonly getSettings: () => SynapseSettings) {
 		this.client = new DecisionClient(getSettings);
-		this.matcher = new DirectoryMatcher(app, (dir) => isIntakeOwnedFolder(dir, getSettings().intake));
+		this.matcher = new DirectoryMatcher(app, () => getSettings().intake);
 	}
 
 	isAvailable(): boolean {
