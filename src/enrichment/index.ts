@@ -1,6 +1,6 @@
 import { Plugin, TFile } from 'obsidian';
 import { extractUrls, findUrls, type ScanTarget, scanScopeLabel } from '../shared';
-import { jobOpId } from '../shared';
+import { jobOpId, runUnlessGone } from '../shared';
 import type { SourceContext } from '../shared';
 import { SynapseSettings } from '../settings';
 import { CommandRegistrar } from '../commands';
@@ -159,10 +159,10 @@ export class EnrichmentModule implements FeatureModule {
 					if (this.isExcluded(file)) continue;
 
 					const cacheUse: CacheUse = {};
-					const id = await this.noteQueue.run(
+					const id = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(
 						file.path,
 						() => this.enrichFile(file, 'manual', cacheUse)
-					);
+					));
 					cacheUses.push(cacheUse);
 					if (id) {
 						createdProposals.push({ id, notePath: file.path });
@@ -322,10 +322,10 @@ export class EnrichmentModule implements FeatureModule {
 						'Generating enrichment proposals'
 					);
 					const cacheUse: CacheUse = {};
-					const id = await this.noteQueue.run(
+					const id = await runUnlessGone(this.plugin.app, eligible[i], () => this.noteQueue.run(
 						eligible[i].path,
 						() => this.enrichFile(eligible[i], 'manual', cacheUse)
-					);
+					));
 					cacheUses.push(cacheUse);
 					if (id) {
 						createdProposals.push({ id, notePath: eligible[i].path });

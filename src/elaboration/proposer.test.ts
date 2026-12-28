@@ -778,7 +778,7 @@ describe('ProposalGenerator -- note title as elaboration signal (#387)', () => {
 
 		expect(mockComplete).toHaveBeenCalledOnce();
 		const [prompt] = mockComplete.mock.calls[0];
-		expect(prompt).toMatch(/Note title:\n<<<UNTRUSTED_EXTERNAL_CONTENT [^\n]*source="note title">>>\n[^\n]*\n---\nPhotosynthesis\n/);
+		expect(prompt).toMatch(/Note title:\n<<<UNTRUSTED_EXTERNAL_CONTENT [^\n]*source="note title">>>\n[^\n]*\nPhotosynthesis\n/);
 		// The original content is still embedded between the --- markers.
 		expect(prompt).toContain('The process by which plants convert light');
 	});
@@ -796,7 +796,7 @@ describe('ProposalGenerator -- note title as elaboration signal (#387)', () => {
 		expect(mockComplete).toHaveBeenCalledOnce();
 		const [prompt] = mockComplete.mock.calls[0];
 		// Title-led phrasing, with the title as the seed...
-		expect(prompt).toMatch(/Note title:\n<<<UNTRUSTED_EXTERNAL_CONTENT [^\n]*source="note title">>>\n[^\n]*\n---\nQuantum Tunneling\n/);
+		expect(prompt).toMatch(/Note title:\n<<<UNTRUSTED_EXTERNAL_CONTENT [^\n]*source="note title">>>\n[^\n]*\nQuantum Tunneling\n/);
 		expect(prompt).toContain('This note has no body yet');
 		// ...and NO empty note block (the bug this fixes: an empty body must
 		// not be sent as an empty fence).

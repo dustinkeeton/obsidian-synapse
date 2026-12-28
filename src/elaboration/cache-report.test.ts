@@ -108,6 +108,15 @@ describe('ElaborationModule cache reporting (#527)', () => {
 		expect(finish.mock.calls.at(-1)?.[0]).toBe('Generated 3 proposals — 2 of 3 proposals served from cache');
 	});
 
+	it('finishes a vault scan that loses a note mid-run', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(ProposalStore.prototype, 'saveNew').mockRejectedValueOnce(new Error('ENOENT'));
+
+		await mod.scanVault(undefined, true);
+
+		expect(finish.mock.calls.at(-1)?.[0]).toBe('Generated 2 proposals');
+	});
+
 	it('keeps the vault scan message unchanged when nothing was replayed', async () => {
 		await mod.scanVault(undefined, true);
 

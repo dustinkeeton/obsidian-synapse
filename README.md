@@ -56,7 +56,7 @@ Proposes visuals for the spots in a note that would benefit from one: an openly 
 Runs every enabled feature over a folder in a fixed order: elaboration, summarize, enrichment, REM, illustrate, tidy, organize. Use the **Run all features on a folder** command.
 
 ### Intake folder
-Watches a folder (default `Inbox`) and runs Fire Synapse on each new note once it settles. A note that is just a video or audio link is transcribed first; an article link is fetched first. See [docs/intake-folder.md](docs/intake-folder.md) for the mobile capture workflow.
+Watches a folder (default `Inbox`) and runs Fire Synapse on each new note once it settles. A note that is just a video or audio link is transcribed first; an article link is fetched first. When several devices sync the vault, one of them claims each note, so it is not processed twice. See [docs/intake-folder.md](docs/intake-folder.md) for the mobile capture workflow.
 
 ### System 1 decisions (opt-in)
 Tag, frontmatter, folder, and link choices can go to TypeSafe's Jev decision model first. Jev picks among options your vault already has and reports a calibrated confidence; below the threshold, your AI provider decides as usual. Off by default, because note text is sent to TypeSafe.

@@ -116,6 +116,16 @@ describe('EnrichmentModule cache reporting (#527)', () => {
 		expect(lastFinish()).toBe('Generated 0 proposals — 2 of 3 notes served from cache');
 	});
 
+	it('finishes a vault scan that loses a note mid-run', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const save = vi.mocked(EnrichmentStore.prototype.save);
+		save.mockRejectedValueOnce(new Error('ENOENT'));
+
+		await mod.scanVault(undefined, true);
+
+		expect(lastFinish()).toBe('Generated 2 proposals');
+	});
+
 	it('keeps the vault scan message unchanged when nothing was replayed', async () => {
 		await mod.scanVault(undefined, true);
 

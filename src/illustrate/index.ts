@@ -8,7 +8,7 @@ import {
 	stripUnresolvedLinks,
 	scanScopeLabel, type ScanTarget, settleOnThrow,
 } from '../shared';
-import { jobOpId, acceptApplied, acceptNotApplied, acceptWrote, PROPOSAL_NOT_FOUND, PROPOSAL_NOT_PENDING, SOURCE_NOTE_MISSING } from '../shared';
+import { jobOpId, runUnlessGone, acceptApplied, acceptNotApplied, acceptWrote, PROPOSAL_NOT_FOUND, PROPOSAL_NOT_PENDING, SOURCE_NOTE_MISSING } from '../shared';
 import type {
 	AcceptResult, CacheUse, Checkpoint, CheckpointWorkItem, DeferredTask, OperationHandle, ModuleDeps, FeatureModule,
 	NotificationManager, CheckpointManager, NoteOperationQueue, InsertionAnchor, SourceContext, SourceImage, RegionLocator, ResolveInsertionOptions,
@@ -411,7 +411,7 @@ export class IllustrateModule implements FeatureModule {
 				const file = this.plugin.app.vault.getAbstractFileByPath(items[i].payload.filePath as string);
 				if (file instanceof TFile && !this.isExcluded(file)) {
 					const cacheUse: CacheUse = {};
-					const id = await this.noteQueue.run(file.path, () => this.buildProposal(file, cacheUse));
+					const id = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(file.path, () => this.buildProposal(file, cacheUse)));
 					cacheUses.push(cacheUse);
 					if (id) {
 						created.push(id);

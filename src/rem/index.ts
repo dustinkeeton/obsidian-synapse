@@ -3,7 +3,7 @@ import { TFile } from 'obsidian';
 import type { SynapseSettings } from '../settings';
 import type { CommandRegistrar } from '../commands';
 import type { NotificationManager, CheckpointManager, ModuleDeps, FeatureModule, NoteOperationQueue } from '../shared';
-import { jobOpId } from '../shared';
+import { jobOpId, runUnlessGone } from '../shared';
 import type { AcceptResult, CacheUse, DeferredTask, CheckpointWorkItem } from '../shared';
 import { acceptApplied, acceptNotApplied, acceptWrote, PROPOSAL_NOT_FOUND, PROPOSAL_NOT_PENDING, SOURCE_NOTE_MISSING } from '../shared';
 import type { RemProposal, RemLinkCandidate } from './types';
@@ -269,7 +269,11 @@ export class RemModule implements FeatureModule {
 					const file = eligible[i];
 					op.progress(i + 1, eligible.length, `Scanning ${file.basename}`);
 
-					const content = await this.plugin.app.vault.read(file);
+					const content = await runUnlessGone(this.plugin.app, file, () => this.plugin.app.vault.read(file));
+					if (content === null) {
+						await this.checkpointManager.completeItem(checkpoint.id, checkpointItems[i].id);
+						continue;
+					}
 					const cacheUse: CacheUse = {};
 					const allCandidates = await this.gatherCandidates(file, content, cacheUse);
 					cacheUses.push(cacheUse);
@@ -357,7 +361,11 @@ export class RemModule implements FeatureModule {
 						continue;
 					}
 
-					const content = await this.plugin.app.vault.read(file);
+					const content = await runUnlessGone(this.plugin.app, file, () => this.plugin.app.vault.read(file));
+					if (content === null) {
+						await this.checkpointManager.completeItem(checkpoint.id, item.id);
+						continue;
+					}
 					const cacheUse: CacheUse = {};
 					const candidates = await this.gatherCandidates(file, content, cacheUse);
 					cacheUses.push(cacheUse);

@@ -350,6 +350,21 @@ describe('RemModule', () => {
 		});
 	});
 
+	it('a folder scan skips a note that disappears mid-run and completes the operation', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const files = [mockFile('notes/gone.md'), mockFile('notes/A.md')];
+		(app.vault as unknown as { getMarkdownFiles: unknown }).getMarkdownFiles = vi.fn(() => files);
+		app.vault.read.mockImplementation(async (file) => {
+			if (file.path === 'notes/gone.md') throw new Error('ENOENT');
+			return 'text';
+		});
+		scanSpy.mockReturnValue([candidate('Gardening')]);
+		const module = await loadedModule();
+		expect(await module.remScanDirectory(undefined, true)).toBe(1);
+		expect(checkpointManager.completeItem).toHaveBeenCalledTimes(2);
+		expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
+	});
+
 	describe('remScanNote queue slot (#585)', () => {
 		it('waits for an operation already holding the note slot', async () => {
 			const noteQueue = new NoteOperationQueue();

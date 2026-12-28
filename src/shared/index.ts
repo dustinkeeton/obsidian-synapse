@@ -53,6 +53,7 @@ export { arrayBufferToBase64, base64EncodedLength } from './encoding';
 export { preprocessImage } from './image-preprocess';
 export type { PreprocessResult } from './image-preprocess';
 export { redactSecrets, redactError } from './redact';
+export { noteIsGone, runUnlessGone } from './vanished-note';
 export { PROVIDER_METADATA, aiProviderToCredential } from './provider-metadata';
 export type { CredentialProvider, ProviderMetadata, ProbeSpec } from './provider-metadata';
 export { validateCredentials } from './credential-validator';

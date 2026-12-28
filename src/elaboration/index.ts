@@ -1,6 +1,6 @@
 import { Plugin, TFile } from 'obsidian';
 import { extractUrls, type ScanTarget, scanScopeLabel } from '../shared';
-import { jobOpId } from '../shared';
+import { jobOpId, runUnlessGone } from '../shared';
 import type { SourceContext } from '../shared';
 import { SynapseSettings } from '../settings';
 import { CommandRegistrar, isInFlow } from '../commands';
@@ -216,11 +216,11 @@ export class ElaborationModule implements FeatureModule {
 					const result = await this.detector.detect(file);
 					if (!result) continue;
 
-					const outcome = await this.noteQueue.run(
+					const outcome = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(
 						result.notePath,
 						() => this.generateForBatch(result)
-					);
-					if (outcome.proposal) {
+					));
+					if (outcome?.proposal) {
 						createdProposalIds.push(outcome.proposal.id);
 						cacheUses.push(outcome.cacheUse);
 						proposalCount++;
@@ -348,11 +348,11 @@ export class ElaborationModule implements FeatureModule {
 
 					genOp.progress(i + 1, detected.length, 'Generating proposals');
 
-					const outcome = await this.noteQueue.run(
+					const outcome = await runUnlessGone(this.plugin.app, { path: detected[i].notePath }, () => this.noteQueue.run(
 						detected[i].notePath,
 						() => this.generateForBatch(detected[i])
-					);
-					if (outcome.proposal) {
+					));
+					if (outcome?.proposal) {
 						createdProposalIds.push(outcome.proposal.id);
 						cacheUses.push(outcome.cacheUse);
 						proposalCount++;

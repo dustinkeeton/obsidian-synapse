@@ -7,13 +7,15 @@ import {
 	ensureFolder,
 	fetchArticleContent,
 	isPathExcluded,
+	noteIsGone,
 	parseFrontmatter,
 	redactError,
 	serializeFrontmatter,
 	stripUnresolvedLinks,
 	writeNote,
 } from '../shared';
-import type { ModuleDeps, FeatureModule } from '../shared';
+import type { ModuleDeps, FeatureModule, ParsedNote } from '../shared';
+import { CLAIM_CONFIRM_MS, IntakeClaims, withoutClaims } from './claim';
 import { IntakeDispatcher } from './intake-dispatcher';
 import {
 	IntakeDeps,
@@ -23,6 +25,7 @@ import {
 } from './types';
 
 export { IntakeDispatcher } from './intake-dispatcher';
+export { SYNAPSE_PROCESSING_PREFIX } from './claim';
 export type {
 	IntakeDeps,
 	IntakeRoute,
@@ -63,7 +66,8 @@ const CATCHUP_STAGGER_MS = 2000;
  *
  * Flow for a settled note:
  *   create/modify event → cheap synchronous guards → per-path debounce →
- *   flush() reads + parses the note → idempotency guard → dispatcher.route →
+ *   flush() reads + parses the note → idempotency guard → claim the note for
+ *   this device and wait for sync ({@link IntakeClaims}) → dispatcher.route →
  *   execute the branch → stamp `synapse-processed` (before any move) →
  *   optional move to `moveWhenDone`.
  */
@@ -79,20 +83,25 @@ export class IntakeModule implements FeatureModule {
 	/** Per-path debounce timer handles, so onunload can clear them all. */
 	private readonly timers = new Map<string, number>();
 	/**
-	 * Paths currently being flushed/processed. Guards against the `modify`
-	 * echo that our own frontmatter-stamp write triggers re-entering flush.
+	 * Notes currently being flushed/processed. Guards against the `modify`
+	 * echo of our own writes re-entering flush. Holds the files, not their
+	 * paths: Obsidian updates `path` in place when a phase renames the note.
 	 */
-	private readonly inFlight = new Set<string>();
+	private readonly inFlight = new Set<TFile>();
 	/** Paths whose processing failure has already been toasted this session (#462). */
 	private readonly failureNotified = new Set<string>();
+	/** Content each failed note had, and whether another device has tried it since. */
+	private readonly failed = new Map<string, { content: string; triedElsewhere: boolean }>();
+	private readonly claims: IntakeClaims;
 	/** Startup catch-up scan timer handle (#462). */
 	private catchupTimer: number | null = null;
 
-	constructor(moduleDeps: ModuleDeps, deps: IntakeDeps) {
+	constructor(moduleDeps: ModuleDeps, deps: IntakeDeps, claimConfirmMs = CLAIM_CONFIRM_MS) {
 		this.plugin = moduleDeps.plugin;
 		this.getSettings = moduleDeps.getSettings;
 		this.notifications = moduleDeps.notifications;
 		this.deps = deps;
+		this.claims = new IntakeClaims(moduleDeps.plugin.app, claimConfirmMs);
 	}
 
 	async onload(): Promise<void> {
@@ -130,6 +139,8 @@ export class IntakeModule implements FeatureModule {
 		this.pending.clear();
 		this.inFlight.clear();
 		this.failureNotified.clear();
+		this.failed.clear();
+		this.claims.dispose();
 	}
 
 	/** Schedule un-stamped intake notes oldest-first, capped and staggered; never resets a pending path. */
@@ -146,7 +157,7 @@ export class IntakeModule implements FeatureModule {
 					this.isInIntakeFolder(file.path, settings.intake.intakeFolder) &&
 					!isPathExcluded(file.path, 'intake', settings) &&
 					!this.pending.has(file.path) &&
-					!this.inFlight.has(file.path),
+					!this.isInFlight(file.path),
 			)
 			.sort((a, b) => a.stat.mtime - b.stat.mtime);
 
@@ -207,8 +218,8 @@ export class IntakeModule implements FeatureModule {
 			return;
 		}
 
-		// Suppress the self-echo from our own flag-stamp write.
-		if (this.inFlight.has(file.path)) {
+		// Suppress the self-echo from our own writes.
+		if (this.isInFlight(file.path)) {
 			return;
 		}
 
@@ -218,6 +229,10 @@ export class IntakeModule implements FeatureModule {
 		}
 
 		this.scheduleFlush(file.path);
+	}
+
+	private isInFlight(path: string): boolean {
+		return [...this.inFlight].some((file) => file.path === path);
 	}
 
 	/**
@@ -339,23 +354,69 @@ export class IntakeModule implements FeatureModule {
 			return;
 		}
 
-		this.inFlight.add(path);
+		this.inFlight.add(file);
 		try {
-			const content = await this.plugin.app.vault.read(file);
-			const parsed = parseFrontmatter(content);
-
-			// Idempotency: never reprocess a note we've already stamped.
-			if (this.isProcessed(parsed.frontmatter)) {
+			if (!(await this.readIfOurs(file))) {
+				return;
+			}
+			if (!(await this.claims.claim(file))) {
+				return;
+			}
+			// Another device's claim, or its finished note, may have synced in over ours.
+			const parsed = await this.readIfOurs(file);
+			if (!parsed) {
 				return;
 			}
 
 			const route = this.dispatcher.route(file, parsed);
 			await this.execute(file, route);
+			this.failed.delete(path);
 		} catch (error) {
+			if (await noteIsGone(this.plugin.app, file)) {
+				console.warn('[Synapse] Intake stopped: the note was moved or deleted mid-run:', redactError(error));
+				return;
+			}
 			// Do NOT stamp on failure — leave the note retriable.
 			this.reportFailure(path, file.basename, error);
+			await this.releaseFailed(file);
 		} finally {
-			this.inFlight.delete(path);
+			this.inFlight.delete(file);
+		}
+	}
+
+	/** The parsed note when this device may process it, else null. Re-schedules a note another device holds. */
+	private async readIfOurs(file: TFile): Promise<ParsedNote | null> {
+		const content = await this.plugin.app.vault.read(file);
+		const parsed = parseFrontmatter(content);
+
+		// Idempotency: never reprocess a note we've already stamped.
+		if (this.isProcessed(parsed.frontmatter)) {
+			return null;
+		}
+
+		const failure = this.failed.get(file.path);
+		const heldMs = this.claims.heldElsewhereFor(content);
+		if (heldMs > 0) {
+			if (failure) failure.triedElsewhere = true;
+			this.scheduleFlush(file.path, heldMs);
+			return null;
+		}
+
+		// Both devices failed on this text; retrying each other's release would never end.
+		if (failure?.triedElsewhere && failure.content === withoutClaims(content)) {
+			return null;
+		}
+		return parsed;
+	}
+
+	/** Give up the claim on a failed note, so another device can try it at once. */
+	private async releaseFailed(file: TFile): Promise<void> {
+		try {
+			await this.claims.release(file);
+			const content = withoutClaims(await this.plugin.app.vault.read(file));
+			this.failed.set(file.path, { content, triedElsewhere: false });
+		} catch (error) {
+			console.warn('[Synapse] Could not release an intake note:', redactError(error));
 		}
 	}
 
@@ -519,10 +580,12 @@ export class IntakeModule implements FeatureModule {
 
 		// Stamp first — this lands on the note's *current* path (post-organize).
 		// If organize moved it out of the intake folder, isInIntakeFolder rejects
-		// the resulting modify echo; if it stayed in the folder, the original-path
-		// inFlight guard (keyed on originalPath in flush) suppresses the echo.
+		// the resulting modify echo; if it stayed in the folder, the
+		// inFlight guard suppresses the echo.
 		if (settings.markProcessed) {
 			await this.stampProcessed(file);
+		} else {
+			await this.claims.release(file);
 		}
 
 		let movedOut = this.movedOutOfIntake(originalPath, file.path);
@@ -556,10 +619,10 @@ export class IntakeModule implements FeatureModule {
 		);
 	}
 
-	/** Write `synapse-processed: true` + an ISO timestamp into frontmatter. */
+	/** Write `synapse-processed: true` + an ISO timestamp into frontmatter, replacing any claim. */
 	private async stampProcessed(file: TFile): Promise<void> {
 		await this.plugin.app.vault.process(file, (content) => {
-			const parsed = parseFrontmatter(content);
+			const parsed = parseFrontmatter(withoutClaims(content));
 			parsed.frontmatter[SYNAPSE_PROCESSED_FLAG] = true;
 			parsed.frontmatter[SYNAPSE_PROCESSED_AT_FLAG] = new Date().toISOString();
 			return serializeFrontmatter(parsed.frontmatter, parsed.body);

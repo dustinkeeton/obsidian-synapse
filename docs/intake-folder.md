@@ -12,7 +12,7 @@ The intake folder is a single watched folder in your vault (default: `Inbox`). D
 
 The goal is capture without ceremony: get the thing into your vault from wherever you are (especially mobile) and let Synapse do the rest. No Shortcuts to install, no automation profiles, no custom URI scheme -- you use Obsidian's own share/create flow and Synapse watches the folder.
 
-When a markdown note appears in the intake folder (created or modified), Synapse waits briefly (~400 ms) for it to settle, then processes it exactly once.
+When a markdown note appears in the intake folder (created or modified), Synapse waits briefly (5 seconds by default) for it to settle, then processes it once. Expect about 15 more seconds before it starts: see [Using Synapse on more than one device](#using-synapse-on-more-than-one-device).
 
 ---
 
@@ -109,6 +109,16 @@ synapse-processed-at: 2026-06-05T17:42:10.000Z
 ```
 
 This means edits, re-syncs, or the move itself won't trigger a second pass. The stamp is controlled by the **Mark processed in frontmatter** setting (on by default); if you turn it off, you take on responsibility for not re-triggering processing yourself. If processing *fails*, the note is left **un-stamped** on purpose so it can be retried.
+
+### Using Synapse on more than one device
+
+If several devices sync the same vault, only one of them processes each new note. The device that gets there first adds a temporary `synapse-processing-…` property to the note, waits about 15 seconds for your sync to deliver any other device's claim, then starts. The property is removed when the note is done.
+
+- **If processing fails**, the claim is dropped so another device can try. This is how a desktop finishes a TikTok link captured on a phone.
+- **If a device stops mid-run** (closed, asleep, offline), its claim expires after 30 minutes. The next device with Obsidian open then takes over.
+- **Update Synapse on every device.** An older version ignores claims.
+- **Keep "Mark processed in frontmatter" on.** Without the stamp, another device cannot tell the note is done.
+- **If your sync takes longer than about 15 seconds**, two devices can still process the same note. Turn intake off on all but one of them.
 
 ---
 

@@ -493,6 +493,19 @@ describe('IllustrateModule', () => {
 			expect(notifications.info).toHaveBeenCalledWith('Auto-accepted 1 illustration proposal');
 		});
 
+		it('skips a note that disappears mid-run and completes the operation', async () => {
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+			const files = [mockFile('notes/a.md'), mockFile('notes/b.md')];
+			app.vault.getMarkdownFiles.mockReturnValue(files);
+			app.vault.cachedRead.mockResolvedValue('word '.repeat(100));
+			app.vault.read.mockRejectedValue(new Error('ENOENT'));
+			app.vault.adapter.exists.mockResolvedValue(false);
+			app.vault.getAbstractFileByPath.mockImplementation((path: string) => files.find((f) => f.path === path) ?? null);
+			await module.scanVault('notes', true);
+			expect(checkpointManager.completeItem).toHaveBeenCalledTimes(2);
+			expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
+		});
+
 		it('honors a declined confirmation', async () => {
 			app.vault.getMarkdownFiles.mockReturnValue([mockFile('notes/a.md')]);
 			notifications.confirm.mockResolvedValue(false);

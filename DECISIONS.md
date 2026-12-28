@@ -6,6 +6,27 @@ Decisions that cross a locked constraint (stack, dependencies, platform boundari
 
 ---
 
+## 2026-12-28: One device processes an intake note
+
+**Context**: Every device that syncs a vault runs its own intake watcher. Two of them could process the same new note, which left renamed copies, doubled summaries and scans that stopped on a note the other device had moved. On one device, a title rename mid-run could also start a second run of the same note.
+
+**Decision**:
+- A device claims a note in its frontmatter, waits 15 s for sync, and goes on only if its claim is the earliest.
+- Each device has its own claim key, so a sync that merges line by line still leaves valid YAML.
+- A failed run releases its claim, so a desktop can finish what a phone could not.
+- The in-flight guard follows the file, not its path.
+
+**Alternatives considered**:
+- **A setting that names the one processing device** — rejected; notes would wait whenever that device is off, and it needs setup on each device.
+- **A lock file in `.synapse/`** — rejected; many sync tools skip hidden folders, so other devices would never see it.
+- **One shared claim key** — rejected; a line merge duplicates the key and breaks the note's YAML.
+
+**Rationale**: The note is the only thing every sync tool is certain to carry, so the claim travels with it.
+
+**Impact**: Each intake note starts about 15 s later and briefly shows a `synapse-processing-…` property. Every device needs a version with claims. A sync slower than 15 s can still let two devices run.
+
+---
+
 ## 2026-11-20: Pre-release audit of the agent surface — an agent gets no path a click doesn't
 
 **Context**: Audit of the agent control surface (epic #629: `src/api/`, `mcp/`, the activity log, job operations, accept results, deep-dive rename following) before 1.7.0, on branch `audit-629`. No critical or high issue was found. Several gaps let an agent's call do or reveal slightly more than the same action from the Obsidian UI.

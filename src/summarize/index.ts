@@ -9,7 +9,7 @@ import {
 	stripUnresolvedLinks, wikilinkTargets,
 	scanScopeLabel, type ScanTarget, revealSettingsSection, VIDEO_SETTINGS_SECTION,
 } from '../shared';
-import { jobOpId } from '../shared';
+import { jobOpId, runUnlessGone } from '../shared';
 import type { CacheUse, Checkpoint, CheckpointWorkItem, DeferredTask, ModuleDeps, FeatureModule } from '../shared';
 import { OperationHandle } from '../shared';
 import { isSupportedUrl, detectPlatform, isEffectivelyEmptyProse } from '../shared';
@@ -206,7 +206,7 @@ export class SummarizeModule implements FeatureModule {
 				if (this.isExcluded(file)) continue;
 
 				// #483: slot taken before the read so target line numbers cannot go stale
-				const result = await this.noteQueue.run(file.path, async () => {
+				const result = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(file.path, async () => {
 					const content = await this.plugin.app.vault.read(file);
 					const targets = this.collectTargets(content, file.path);
 					if (targets.length === 0) return null;
@@ -217,7 +217,7 @@ export class SummarizeModule implements FeatureModule {
 						content,
 						this.getSettings().summarize.combineSummaries
 					);
-				});
+				}));
 				if (!result) continue;
 
 				totalInline += result.inlineCompleted;
@@ -1049,43 +1049,49 @@ export class SummarizeModule implements FeatureModule {
 			data: {},
 		});
 
-		for (let i = 0; i < filesWithTargets.length; i++) {
-			if (genOp.cancelled) break;
+		try {
+			for (let i = 0; i < filesWithTargets.length; i++) {
+				if (genOp.cancelled) break;
 
-			const { file } = filesWithTargets[i];
-			genOp.progress(i + 1, filesWithTargets.length, 'Processing files');
+				const { file } = filesWithTargets[i];
+				genOp.progress(i + 1, filesWithTargets.length, 'Processing files');
 
-			// Re-read content AND re-scan targets at processing time so
-			// line numbers match the current file state (content may have
-			// changed since the initial scan, e.g. a previous file's
-			// enrichment callback modifying this file).
-			// #483: slot taken before the read so nothing mutates the note before the write
-			const result = await this.noteQueue.run(file.path, async () => {
-				const content = await this.plugin.app.vault.read(file);
-				const targets = this.collectTargets(content, file.path);
-				if (targets.length === 0) return null;
-				return this.processTargetsForFile(
-					file,
-					targets,
-					genOp,
-					content,
-					this.getSettings().summarize.combineSummaries
+				// Re-read content AND re-scan targets at processing time so
+				// line numbers match the current file state (content may have
+				// changed since the initial scan, e.g. a previous file's
+				// enrichment callback modifying this file).
+				// #483: slot taken before the read so nothing mutates the note before the write
+				const result = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(file.path, async () => {
+					const content = await this.plugin.app.vault.read(file);
+					const targets = this.collectTargets(content, file.path);
+					if (targets.length === 0) return null;
+					return this.processTargetsForFile(
+						file,
+						targets,
+						genOp,
+						content,
+						this.getSettings().summarize.combineSummaries
+					);
+				}));
+				if (!result) continue;
+
+				totalInline += result.inlineCompleted;
+				totalEnrichment += result.enrichmentCompleted;
+				totalLinksUpdated += result.linksUpdated;
+				cacheUses.push(...result.cacheUses);
+
+				this.fireEnrichmentCallbacks(file.path, result);
+
+				// Save checkpoint progress
+				await this.checkpointManager.completeItem(
+					checkpoint.id,
+					checkpointItems[i].id
 				);
-			});
-			if (!result) continue;
-
-			totalInline += result.inlineCompleted;
-			totalEnrichment += result.enrichmentCompleted;
-			totalLinksUpdated += result.linksUpdated;
-			cacheUses.push(...result.cacheUses);
-
-			this.fireEnrichmentCallbacks(file.path, result);
-
-			// Save checkpoint progress
-			await this.checkpointManager.completeItem(
-				checkpoint.id,
-				checkpointItems[i].id
-			);
+			}
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			genOp.error(`Summarization failed -- ${msg}`);
+			return;
 		}
 
 		if (genOp.cancelled) {
