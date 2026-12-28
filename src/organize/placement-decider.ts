@@ -49,7 +49,7 @@ export class PlacementDecider {
 
 	constructor(private readonly app: App, private readonly getSettings: () => SynapseSettings) {
 		this.client = new DecisionClient(getSettings);
-		this.matcher = new DirectoryMatcher(app);
+		this.matcher = new DirectoryMatcher(app, () => getSettings().intake);
 	}
 
 	isAvailable(): boolean {
@@ -92,7 +92,7 @@ export class PlacementDecider {
 		return this.resolve(settled, shortlist);
 	}
 
-	/** Vault folders minus hidden ones and those the user's organize exclusions cover. */
+	/** Vault folders minus hidden ones, those intake owns, and those the user's organize exclusions cover. */
 	candidateDirectories(): string[] {
 		const settings = this.getSettings();
 		return this.matcher.collectDirectories().filter((dir) =>

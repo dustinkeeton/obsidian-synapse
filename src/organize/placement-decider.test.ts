@@ -82,6 +82,14 @@ describe('PlacementDecider (#558)', () => {
 	});
 
 	describe('candidateDirectories', () => {
+		it('drops the folders intake owns', () => {
+			const decider = new PlacementDecider(
+				makeApp(['Inbox', 'Inbox/_captured', 'Processed', 'Processed/recipes', 'cooking']),
+				makeSettings((s) => { s.intake.moveWhenDone = 'Processed'; }),
+			);
+			expect(decider.candidateDirectories()).toEqual(['Processed/recipes', 'cooking']);
+		});
+
 		it('drops hidden folders and folders covered by organize exclusions, keeping the rest in vault order', () => {
 			const decider = new PlacementDecider(
 				makeApp(['.synapse', '.synapse/organize', 'AI/.meta', 'templates', 'templates/daily', 'attachments', 'Excluded/old', 'inbox', 'AI']),

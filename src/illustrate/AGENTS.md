@@ -16,6 +16,7 @@ class IllustrateModule {
   constructor(deps: ModuleDeps, shouldAutoAccept?: () => boolean)   // index.ts:123; #228 getter default () => false
   onload(): Promise<void>                                            // registers illustrate-current-note, illustrate-folder (openScanFolderPicker -> scanVault(scope))
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>   // #654; called by modules.followRenameInModules; pending proposals follow their note
   getPendingProposals(): Promise<IllustrateProposal[]>
   scanBlocker(): string | null   // index.ts:190; NOTHING_ENABLED_MESSAGE when no photo provider and Mermaid off, else null; scanVault exits on it, api.scanFolder refuses with it (#624)
   illustrateNote(filePath: string, ctx?: SourceContext): Promise<void>   // single note, Review toast (info notice + no-op when no provider and Mermaid are enabled); with ctx (post-op): silent, word gate + exclusions only, source images first, optional linked-page fetch, placed INSIDE ctx.producedRegion when it is a callout; skipped while a run for the path is in flight, when a proposal is already pending, or when the region already holds a synapse-illustrate callout
@@ -110,7 +111,7 @@ interface IllustrateSettings {
 | `chart.ts` | `parseChartData`, `buildXyChart` | Note-data-only `xychart-beta` |
 | `inserter.ts` | `httpUrlOrEmpty(url)` (inserter.ts:6), `buildPhotoBlock(item, vaultPath, fallbackReason?)`, `buildMermaidItemBlock`, `attributionLine` | Block builders (placement lives in `shared/insertion-point.ts`); only `http:`/`https:` provider URLs on a public host (`isPrivateHost`) are written — `mdLink` and the remote `![caption](url)` embed degrade to plain caption text for any other scheme; `httpUrlOrEmpty` also percent-encodes `( ) < >` and whitespace so a URL cannot close a markdown `(url)` (inserter.ts:13); link text and the attribution string pass through private `plainText` (inserter.ts:17: strips `[` `]`, collapses whitespace to one line); a failed download appends `(download failed; remote embed: <reason>)` to the callout |
 | `asset-writer.ts` | `AssetWriter`, `attachmentFileName` | `sanitizePublicUrl(candidate.fileUrl)` (asset-writer.ts:36; a local / private-network host throws before any request) -> `requestUrl` -> `arrayBuffer` -> `vault.createBinary` at `fileManager.getAvailablePathForAttachment` (15 MB cap, 30 s timeout); a response whose `Content-Type` header is present and not `image/*` is rejected with `Image download returned a non-image response` (asset-writer.ts:46-50), a missing header is accepted |
-| `proposal-store.ts` | `IllustrateStore` | JSON files in `illustrate.proposalFolderPath` |
+| `proposal-store.ts` | `IllustrateStore` | JSON files in `illustrate.proposalFolderPath`; extends `NoteProposalStore` (#654) |
 | `note-scanner.ts` | `isEligibleNote`, `hasIllustrations`, `MIN_WORDS_TO_ILLUSTRATE` | Batch eligibility (>= 80 words, no existing illustrate callout) |
 | `settings-section.ts` | `renderIllustrateSettings`, `ILLUSTRATE_FEATURE_TOOLTIP` | Accordion; license chips are raw DOM checkboxes; `.synapse-illustrate-empty-config` helper shows while no provider and Mermaid are on |
 | `types.ts` | types above | |

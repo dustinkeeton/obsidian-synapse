@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { DEFAULT_SETTINGS } from '../settings';
 import { DirectoryMatcher } from './directory-matcher';
 import { ContentAnalysis } from './types';
 import { TFolder } from '../__mocks__/obsidian';
@@ -481,6 +482,29 @@ describe('DirectoryMatcher', () => {
 			// is proposed rather than hijacking the near-match folder.
 			const action = matcher.determineAction(analysis);
 			expect(action.type).toBe('propose-new-directory');
+		});
+	});
+
+	describe('reserved folders', () => {
+		const matcher = new DirectoryMatcher(makeMockApp(['Inbox', 'Inbox/_captured', 'cooking']), () => DEFAULT_SETTINGS.intake);
+
+		it('leaves them out of the candidates and the scores', () => {
+			expect(matcher.collectDirectories()).toEqual(['cooking']);
+			expect(matcher.scoreDirectories(makeAnalysis({ topics: [{ label: 'inbox', confidence: 1 }] }))).toEqual([]);
+		});
+
+		it('keeps the note in place rather than proposing a new folder that duplicates one', () => {
+			const analysis = makeAnalysis({ topics: [{ label: 'inbox', confidence: 0.95 }] });
+			expect(matcher.determineAction(analysis)).toEqual({ type: 'move', targetDirectory: 'notes' });
+		});
+
+		it.each(['inbox', 'processed'])('never proposes creating "%s" before intake has', (label) => {
+			const intake = { ...DEFAULT_SETTINGS.intake, moveWhenDone: 'Processed/' };
+			const analysis = makeAnalysis({ topics: [{ label, confidence: 0.95 }] });
+			expect(new DirectoryMatcher(makeMockApp(['cooking']), () => intake).determineAction(analysis))
+				.toEqual({ type: 'move', targetDirectory: 'notes' });
+			expect(new DirectoryMatcher(makeMockApp(['cooking']), () => ({ ...intake, enabled: false })).determineAction(analysis).type)
+				.toBe('propose-new-directory');
 		});
 	});
 });

@@ -1,5 +1,6 @@
 import { Platform } from 'obsidian';
 import type { SynapseSettings, AutoAcceptSettings } from '../settings';
+import { fireAndForget } from '../shared';
 import type { ModuleDeps, FeatureModule, FeatureSettingsKey } from '../shared';
 import { ElaborationModule } from '../elaboration';
 import { AudioModule } from '../audio';
@@ -145,6 +146,13 @@ export async function loadFeatureModules(modules: FeatureModules, settings: Syna
 	for (const entry of MODULE_FACTORIES) {
 		const module = modules[entry.key];
 		if (module && settings[entry.key].enabled) await module.onload();
+	}
+}
+
+/** Hands one vault rename to every module that stores note paths; a failing module never holds up the others. */
+export function followRenameInModules(modules: FeatureModules, oldPath: string, newPath: string): void {
+	for (const module of listFeatureModules(modules)) {
+		if (module.followRename) fireAndForget(module.followRename(oldPath, newPath), 'Follow a renamed note');
 	}
 }
 

@@ -68,7 +68,7 @@ describe('ElaborationModule cache reporting (#527)', () => {
 		};
 
 		vi.spyOn(ProposalStore.prototype, 'save').mockResolvedValue(undefined);
-		vi.spyOn(ProposalStore.prototype, 'loadByNote').mockResolvedValue([]);
+		vi.spyOn(ProposalStore.prototype, 'loadForNote').mockResolvedValue([]);
 
 		mod = new ElaborationModule(
 			makeModuleDeps({

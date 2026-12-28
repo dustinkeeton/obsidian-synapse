@@ -1,19 +1,13 @@
 import { App, normalizePath } from 'obsidian';
 import { SynapseSettings } from '../settings';
-import { ensureFolder, isRecord, readJsonFile } from '../shared';
+import { ensureFolder, isNoteProposal, isRecord, NoteProposalStore, proposalFileStem, readJsonFile } from '../shared';
 import { OrganizeProposal, OrganizeProposalStatus, OrganizeSnapshot } from './types';
 
 /** On-disk shape: `proposalKind` is absent on files written before relocations became proposals. */
 type StoredProposal = Omit<OrganizeProposal, 'proposalKind'> & Partial<Pick<OrganizeProposal, 'proposalKind'>>;
 
-/** Structural guard for a persisted {@link OrganizeProposal}. */
 function isStoredProposal(v: unknown): v is StoredProposal {
-	return (
-		isRecord(v) &&
-		typeof v.id === 'string' &&
-		typeof v.sourceNotePath === 'string' &&
-		typeof v.status === 'string'
-	);
+	return isNoteProposal(v);
 }
 
 /** Every proposal written before `proposalKind` existed proposed a new folder. */
@@ -35,19 +29,51 @@ function isOrganizeSnapshot(v: unknown): v is OrganizeSnapshot {
 	);
 }
 
+class OrganizeProposalFiles extends NoteProposalStore<OrganizeProposal> {
+	constructor(app: App, private getSettings: () => SynapseSettings) {
+		super(app, (v): v is OrganizeProposal => isStoredProposal(v));
+	}
+
+	protected get folderPath(): string {
+		return this.getSettings().organize.proposalFolderPath;
+	}
+
+	async updateStatus(id: string, status: OrganizeProposalStatus): Promise<void> {
+		await this.patch(id, { status });
+	}
+
+	/** A note that now sits in the proposed folder settles the proposal. */
+	protected relocate(proposal: OrganizeProposal, newPath: string): OrganizeProposal {
+		const folder = newPath.slice(0, Math.max(0, newPath.lastIndexOf('/')));
+		return folder === proposal.proposedDirectory
+			? { ...proposal, status: 'accepted' }
+			: { ...proposal, sourceNotePath: newPath };
+	}
+
+	protected async read(file: string): Promise<OrganizeProposal | null> {
+		const stored = await readJsonFile(this.app.vault.adapter, file, isStoredProposal);
+		return stored ? withProposalKind(stored) : null;
+	}
+
+	protected fileName(proposal: OrganizeProposal): string {
+		const shortId = proposal.id.slice(0, 8).replace(/[^a-zA-Z0-9]/g, '');
+		return `${proposalFileStem(proposal.sourceNotePath)}-organize-${shortId}.json`;
+	}
+}
+
 /**
  * Persists organize proposals and undo snapshots as JSON files.
  * Proposals live in .synapse/organize/proposals/.
  * Snapshots live in .synapse/organize/snapshots/.
  */
 export class OrganizeStore {
+	private readonly proposals: OrganizeProposalFiles;
+
 	constructor(
 		private app: App,
 		private getSettings: () => SynapseSettings
-	) {}
-
-	private get proposalFolder(): string {
-		return this.getSettings().organize.proposalFolderPath;
+	) {
+		this.proposals = new OrganizeProposalFiles(app, getSettings);
 	}
 
 	private get snapshotFolder(): string {
@@ -55,61 +81,38 @@ export class OrganizeStore {
 	}
 
 	async init(): Promise<void> {
-		await ensureFolder(this.app, this.proposalFolder);
+		await this.proposals.init();
 		await ensureFolder(this.app, this.snapshotFolder);
 	}
 
 	// ── Proposals ──
 
-	async saveProposal(proposal: OrganizeProposal): Promise<void> {
-		await ensureFolder(this.app, this.proposalFolder);
-		const fileName = this.proposalFileName(proposal);
-		const path = normalizePath(`${this.proposalFolder}/${fileName}`);
-		const content = JSON.stringify(proposal, null, 2);
-		await this.app.vault.adapter.write(path, content);
+	saveProposal(proposal: OrganizeProposal): Promise<void> {
+		return this.proposals.save(proposal);
 	}
 
-	async loadProposal(id: string): Promise<OrganizeProposal | null> {
-		const files = await this.listFiles(this.proposalFolder);
-		for (const filePath of files) {
-			const proposal = await this.readProposal(filePath);
-			if (proposal && proposal.id === id) return proposal;
-		}
-		return null;
+	loadProposal(id: string): Promise<OrganizeProposal | null> {
+		return this.proposals.load(id);
 	}
 
-	async loadAllProposals(): Promise<OrganizeProposal[]> {
-		const files = await this.listFiles(this.proposalFolder);
-		const proposals: OrganizeProposal[] = [];
-		for (const filePath of files) {
-			const proposal = await this.readProposal(filePath);
-			// Skip missing/invalid files
-			if (proposal) proposals.push(proposal);
-		}
-		return proposals;
+	loadAllProposals(): Promise<OrganizeProposal[]> {
+		return this.proposals.loadAll();
 	}
 
-	async loadPendingProposals(): Promise<OrganizeProposal[]> {
-		const all = await this.loadAllProposals();
-		return all.filter(p => p.status === 'pending');
+	loadPendingProposals(): Promise<OrganizeProposal[]> {
+		return this.proposals.loadPending();
 	}
 
-	async updateProposalStatus(id: string, status: OrganizeProposalStatus): Promise<void> {
-		const proposal = await this.loadProposal(id);
-		if (!proposal) return;
-		proposal.status = status;
-		await this.saveProposal(proposal);
+	updateProposalStatus(id: string, status: OrganizeProposalStatus): Promise<void> {
+		return this.proposals.updateStatus(id, status);
 	}
 
-	async deleteProposal(id: string): Promise<void> {
-		const files = await this.listFiles(this.proposalFolder);
-		for (const filePath of files) {
-			const proposal = await this.readProposal(filePath);
-			if (proposal && proposal.id === id) {
-				await this.app.vault.adapter.remove(filePath);
-				return;
-			}
-		}
+	followRename(oldPath: string, newPath: string): Promise<boolean> {
+		return this.proposals.followRename(oldPath, newPath);
+	}
+
+	deleteProposal(id: string): Promise<void> {
+		return this.proposals.delete(id);
 	}
 
 	// ── Snapshots (undo) ──
@@ -149,21 +152,6 @@ export class OrganizeStore {
 	}
 
 	// ── Helpers ──
-
-	private async readProposal(filePath: string): Promise<OrganizeProposal | null> {
-		const stored = await readJsonFile(this.app.vault.adapter, filePath, isStoredProposal);
-		return stored ? withProposalKind(stored) : null;
-	}
-
-	private proposalFileName(proposal: OrganizeProposal): string {
-		const baseName = proposal.sourceNotePath
-			.replace(/\.md$/, '')
-			.replace(/\//g, '-')
-			.replace(/[\0]/g, '')
-			.replace(/\.\./g, '_');
-		const shortId = proposal.id.slice(0, 8).replace(/[^a-zA-Z0-9]/g, '');
-		return `${baseName}-organize-${shortId}.json`;
-	}
 
 	private snapshotPath(currentPath: string): string {
 		const safe = currentPath.replace(/[/\\]/g, '__').replace(/\.md$/, '');

@@ -92,6 +92,11 @@ export class RemModule implements FeatureModule {
 		// No timers or events to clean up
 	}
 
+	/** Keeps proposals and their link targets pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	/**
 	 * Gather link candidates for a note: literal title/alias matches (down-weighted
 	 * by `titleMatchWeight`) merged with always-on semantic matches, re-ranked by
@@ -184,7 +189,7 @@ export class RemModule implements FeatureModule {
 			return null;
 		}
 
-		const proposal = this.buildProposal(filePath, allCandidates);
+		const proposal = this.buildProposal(tFile.path, allCandidates);
 
 		await this.store.save(proposal);
 		// Review action only when the proposal stays pending — auto-accept
@@ -359,7 +364,7 @@ export class RemModule implements FeatureModule {
 					if (candidates === null) laneSkipped++;
 
 					if (candidates && candidates.length > 0) {
-						const proposal = this.buildProposal(filePath, candidates);
+						const proposal = this.buildProposal(file.path, candidates);
 						await this.store.save(proposal);
 						createdProposalIds.push(proposal.id);
 						if (await this.maybeAutoAccept(proposal, true)) autoAcceptedCount++;

@@ -421,14 +421,6 @@ describe('DeepDiveModule headless verbs', () => {
 			stats: { totalProposals: 1, byDepth: { 0: 1 }, earlyTerminations: 0 }, createdAt: '2026-11-01T00:00:00.000Z', status: 'completed', ...overrides,
 		});
 
-		it('listens to vault renames and follows them', async () => {
-			proposals.set('p1', proposal({ status: 'accepted' }));
-			const [event, handler] = app.vault.on.mock.calls.find(([name]) => name === 'rename') as unknown as [string, (file: TFile, old: string) => void];
-			expect(event).toBe('rename');
-			handler(mockFile('Notes/Backprop.md'), oldPath);
-			await vi.waitFor(() => expect(proposals.get('p1')?.proposedPath).toBe('Notes/Backprop.md'));
-		});
-
 		it('regenerates an accepted note by its new path after a rename', async () => {
 			proposals.set('p1', proposal({ status: 'accepted' }));
 			const newPath = 'Notes/Backprop.md';

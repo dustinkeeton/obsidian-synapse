@@ -24,6 +24,8 @@ export type FeatureSettingsKey = {
 export interface FeatureModule {
 	onload(): Promise<void>;
 	onunload(): void;
+	/** Repoints stored records at a renamed or moved note or folder; called for disabled modules too, whose proposals stay listed. */
+	followRename?(oldPath: string, newPath: string): Promise<void>;
 	onViewRefreshNeeded?: (() => Promise<void>) | null;
 	onOpenProposalView?: (() => void) | null;
 }

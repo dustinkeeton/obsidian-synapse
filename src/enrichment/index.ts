@@ -119,6 +119,11 @@ export class EnrichmentModule implements FeatureModule {
 
 	onunload(): void {}
 
+	/** Keeps proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	/** Get all pending proposals (called by main.ts for the unified view). */
 	async getPendingProposals(): Promise<EnrichmentProposal[]> {
 		return this.store.loadPending();
@@ -364,13 +369,14 @@ export class EnrichmentModule implements FeatureModule {
 					if (!proposal) continue;
 
 					// Merge new-note candidates into existing internal links
-					proposal.result.internalLinks =
-						this.linkResolver.mergeTopicCandidates(
+					await this.store.updateResult(id, {
+						...proposal.result,
+						internalLinks: this.linkResolver.mergeTopicCandidates(
 							extras,
 							proposal.result.internalLinks,
 							notePath
-						);
-					await this.store.save(proposal);
+						),
+					});
 				}
 			}
 

@@ -143,10 +143,12 @@ export class ProposalGenerator {
 			return null;
 		}
 
+		// The note may have moved while the model wrote.
+		const sourceNotePath = noteFile.path;
 		return {
 			id: key,
-			contentKey: key,
-			sourceNotePath: detection.notePath,
+			contentKey: sourceNotePath === detection.notePath ? key : proposalContentKey(sourceNotePath, content, detection.reasons, settings),
+			sourceNotePath,
 			createdAt: new Date().toISOString(),
 			detectionReasons: detection.reasons,
 			originalContent: content,

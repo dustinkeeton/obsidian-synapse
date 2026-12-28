@@ -84,6 +84,11 @@ export class TitleModule implements FeatureModule {
 		// No timers or resources to clean up
 	}
 
+	/** Keeps proposals pointing at a renamed or moved note or folder (#654). */
+	async followRename(oldPath: string, newPath: string): Promise<void> {
+		if (await this.store.followRename(oldPath, newPath)) await this.refreshView();
+	}
+
 	/** Get all pending title proposals (called by main.ts for the unified view). */
 	async getPendingProposals(): Promise<TitleProposal[]> {
 		return this.store.loadPending();
@@ -117,7 +122,8 @@ export class TitleModule implements FeatureModule {
 		const content = await readNote(this.plugin.app, filePath);
 		if (!content || content.trim().length === 0) return;
 
-		const key = titleContentKey(filePath, content, file.basename, 'untitled', this.getSettings());
+		const keyNow = () => titleContentKey(file.path, content, file.basename, 'untitled', this.getSettings());
+		const key = keyNow();
 		const existing = await this.store.loadForNote(filePath);
 		// Skip if there's already a pending title proposal for this note.
 		if (existing.some(p => p.status === 'pending')) return;
@@ -134,14 +140,14 @@ export class TitleModule implements FeatureModule {
 
 			const proposal: TitleProposal = {
 				id: generateId(),
-				sourceNotePath: filePath,
+				sourceNotePath: file.path,
 				currentTitle: file.basename,
 				proposedTitle: title,
 				trigger: 'untitled',
 				reasoning,
 				createdAt: new Date().toISOString(),
 				status: 'pending',
-				contentKey: key,
+				contentKey: keyNow(),
 			};
 
 			// Flag a same-folder name collision at proposal time as a UI hint; it is
@@ -206,7 +212,8 @@ export class TitleModule implements FeatureModule {
 		const content = await readNote(this.plugin.app, filePath);
 		if (!content || content.trim().length === 0) return;
 
-		const key = titleContentKey(filePath, content, file.basename, 'content-mismatch', this.getSettings());
+		const keyNow = () => titleContentKey(file.path, content, file.basename, 'content-mismatch', this.getSettings());
+		const key = keyNow();
 		const existing = await this.store.loadForNote(filePath);
 		// Skip if there's already a pending title proposal for this note.
 		if (existing.some(p => p.status === 'pending')) return;
@@ -222,14 +229,14 @@ export class TitleModule implements FeatureModule {
 
 			const proposal: TitleProposal = {
 				id: generateId(),
-				sourceNotePath: filePath,
+				sourceNotePath: file.path,
 				currentTitle: file.basename,
 				proposedTitle: result.suggestedTitle,
 				trigger: 'content-mismatch',
 				reasoning: result.reasoning || 'Title does not reflect current content',
 				createdAt: new Date().toISOString(),
 				status: 'pending',
-				contentKey: key,
+				contentKey: keyNow(),
 			};
 
 			// Flag a same-folder name collision at proposal time as a UI hint; it is
@@ -397,8 +404,7 @@ export class TitleModule implements FeatureModule {
 			if (!resolution) {
 				// Surface the choice; leave the proposal pending. Persist the live
 				// target as the UI hint so the card shows the suffix/merge buttons.
-				proposal.conflictsWith = targetPath;
-				await this.store.save(proposal);
+				await this.store.setConflict(id, targetPath);
 				this.notifications.info(
 					`"${proposal.proposedTitle}" already exists — choose Add suffix or Merge`
 				);
@@ -429,9 +435,11 @@ export class TitleModule implements FeatureModule {
 			// resolution === 'iterate': suffix before the extension so the existing
 			// note is never clobbered.
 			const freePath = findAvailableVaultPath(this.plugin.app, targetPath);
-			await this.plugin.app.vault.rename(file, freePath);
-			await this.remediateBacklinks(inboundLinks, oldPath, freePath);
-			await this.store.updateStatus(id, 'accepted');
+			await this.store.whileAccepting(id, freePath, async () => {
+				await this.plugin.app.vault.rename(file, freePath);
+				await this.remediateBacklinks(inboundLinks, oldPath, freePath);
+				await this.store.updateStatus(id, 'accepted');
+			});
 			await this.announceAccept(options?.silent, `Renamed to "${this.baseName(freePath)}"`);
 			return acceptApplied([freePath]);
 		} catch (error) {

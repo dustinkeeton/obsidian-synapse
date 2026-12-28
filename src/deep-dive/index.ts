@@ -137,10 +137,6 @@ export class DeepDiveModule implements FeatureModule {
 	async onload(): Promise<void> {
 		await this.store.init();
 
-		this.plugin.registerEvent(this.plugin.app.vault.on('rename', (file, oldPath) => {
-			fireAndForget(this.followRename(oldPath, file.path), 'Follow a renamed deep dive note');
-		}));
-
 		this.registrar.register('deep-dive', this.getSettings().deepDive.enabled, {
 			editorCallback: async (_editor, ctx) => {
 				if (ctx.file) {

@@ -17,6 +17,7 @@ class TitleModule {
 
   onload(): Promise<void>
   onunload(): void
+  followRename(oldPath: string, newPath: string): Promise<void>   // #654; called by modules.followRenameInModules; pending proposals follow their note; `relocate` (title-store.ts) redoes `currentTitle`, `contentKey` and `conflictsWith`, and settles one whose title the note now has
   getPendingProposals(): Promise<TitleProposal[]>
   checkTitle(filePath: string, options?: { postOp?: boolean }): Promise<void>   // unqueued router; delegates to one of the two queued checks
   checkUntitled(filePath: string, options?: { postOp?: boolean }): Promise<void>   // queue wrapper over private proposeUntitled (#483)
@@ -44,7 +45,7 @@ Accept results (`AcceptResult`, `shared/accept-result.ts`, #633): `applied` with
 |------|---------------|------|
 | `index.ts` | `TitleModule`, re-exports | Module entry point and public API; per-note queue serialization (private `proposeUntitled`, `proposeFromMismatch`, `applyAccept` are the queue-free cores, #483) |
 | `title-suggester.ts` | `TitleSuggester` | AI title suggestion and mismatch detection |
-| `title-store.ts` | `TitleProposalStore` | JSON persistence in `settings.title.proposalFolderPath` |
+| `title-store.ts` | `TitleProposalStore` | JSON persistence in `settings.title.proposalFolderPath`; extends `NoteProposalStore` (#654); `whileAccepting` marks the path a running accept renames to, so that rename settles the proposal |
 | `content-key.ts` | `titleContentKey` | Deterministic input-keyed dedup hash for proposals (#408) |
 | `backlink-remediation.ts` | `collectInboundLinks`, `rewriteLinkText`, `rewriteContent` | Inbound-link snapshot + display-text-preserving rewrite for accepted renames (#485); folder-qualified links follow the note to its new folder (#581) |
 | `settings-section.ts` | `renderTitleSettings` | Title settings accordion (enabled toggle + duplicate-handling dropdown) (#408) |
@@ -117,7 +118,7 @@ proposeUntitled(file, filePath, options?)  [private, holds the note's queue slot
   --> endTracking = notifications.trackInProgress('Suggesting a title for <basename>', { kind: 'title', target: filePath })  [#577; non-cancellable sidebar row; endTracking() in finally]
   --> TitleSuggester.suggestTitle(content, basename, trackAiCache(cacheUse))  [AI]
   --> return if suggested title empty or itself isUntitled()
-  --> build proposal {trigger:'untitled', contentKey:key}
+  --> build proposal {trigger:'untitled', contentKey:keyNow()}   [recomputed: the note may have moved]
   --> computeTargetPath(file, title); if a different file occupies it, set proposal.conflictsWith  [UI hint]
   --> store.save(proposal)
   --> maybeAutoAccept(proposal, cacheUse)  [if shouldAutoAccept(): applyAccept(id,{silent:true}) — direct, the slot is already held (#483); announces REAL outcome via withCacheReport('Auto-accepted title "X"' | 'Auto-merged into "Y"', [cacheUse]), #527]
@@ -136,7 +137,7 @@ proposeFromMismatch(file, filePath, options?)  [private, holds the note's queue 
   --> endTracking = notifications.trackInProgress('Checking the title of <basename>', { kind: 'title', target: filePath })  [#577; non-cancellable sidebar row; endTracking() in finally]
   --> TitleSuggester.checkTitleMismatch(content, basename, trackAiCache(cacheUse))  [AI]
   --> return unless result.isMismatch && result.suggestedTitle
-  --> build proposal {trigger:'content-mismatch', contentKey:key}; flag conflictsWith
+  --> build proposal {trigger:'content-mismatch', contentKey:keyNow()}; flag conflictsWith
   --> store.save; maybeAutoAccept; reviewAction toast; refreshView
 
 acceptProposal(id, options?)  -> AcceptResult
@@ -218,7 +219,7 @@ Path exclusion is centralized (#307): `settings.exclusions: ExclusionRule[]` con
 
 ## Dependencies
 
-In: `shared/` (AIClient, NotificationManager, NoteOperationQueue, generateId, readNote, isPathExcluded, reviewAction, trackAiCache, withCacheReport, CacheUse, AIRequestOptions, findAvailableVaultPath, parseFrontmatter, serializeFrontmatter, mergeTags, normalizeFrontmatterTags, contentKey, hashString, ensureFolder, isRecord, readJsonFile, sanitizeAIResponse, stripCodeFences, isUntitled, SettingsSectionContext), `settings.ts` (SynapseSettings interface only — `index.ts:2`, `title-store.ts:2`, `content-key.ts:3`; `TitleDuplicateStrategy` is declared here in `types.ts:15` and type-imported BY `settings.ts:8`), `obsidian` (Plugin, TFile, normalizePath, Setting, App)
+In: `shared/` (AIClient, NotificationManager, NoteOperationQueue, generateId, readNote, isPathExcluded, reviewAction, trackAiCache, withCacheReport, CacheUse, AIRequestOptions, findAvailableVaultPath, parseFrontmatter, serializeFrontmatter, mergeTags, normalizeFrontmatterTags, contentKey, hashString, NoteProposalStore, isNoteProposal, proposalFileStem, sanitizeAIResponse, stripCodeFences, isUntitled, SettingsSectionContext), `settings.ts` (SynapseSettings interface only — `index.ts:2`, `title-store.ts:2`, `content-key.ts:3`; `TitleDuplicateStrategy` is declared here in `types.ts:15` and type-imported BY `settings.ts:8`), `obsidian` (Plugin, TFile, normalizePath, Setting, App)
 
 Out: constructed by `modules/registry.ts:14` (TitleModule); `main.ts:196` wires `title.checkTitle` into the post-op hooks; `views/` (TitleProposal, TitleDuplicateStrategy types); `settings-ui/settings-tab.ts:16` (renderTitleSettings); `settings.ts:8` (TitleDuplicateStrategy type). No feature module imports from `title/`.
 
@@ -231,7 +232,7 @@ Out: constructed by `modules/registry.ts:14` (TitleModule); `main.ts:196` wires 
 - Collision is rechecked LIVE at accept time (#408): `computeTargetPath` is recomputed and a stale `conflictsWith` never drives a rename. A plain manual Accept on a live collision NEVER overwrites — it surfaces "Add suffix or Merge" and leaves the proposal pending (`conflict`). Auto-accept derives the resolution from `settings.title.duplicateHandling`.
 - `iterate` renames to the next free `-1`/`-2` path via `findAvailableVaultPath`; `merge` folds the note into the existing one (frontmatter union — target wins scalars, tags+aliases unioned — bodies joined by a horizontal rule) and trashes the source (recoverable). `merge` falls back to a plain rename when the target is not a TFile.
 - Reject-loop dedup (#408): both check methods skip when an existing proposal has the same `contentKey` and `status !== 'accepted'`. Editing the note changes the content hash → key → a new proposal is allowed; an `accepted` proposal never blocks.
-- `contentKey` is computed from inputs BEFORE the AI call (sampled output would otherwise vary every run).
+- `contentKey` is computed from inputs, never from the AI output (which varies every run): once before the AI call to dedup, and again after it with the note's current path and title.
 - Auto-accept for title RENAMES (or MERGES) the file; the notice reflects the REAL outcome (suffixed name / merge target), not the originally proposed title (#408).
 - Renames use `vault.rename` (NOT `fileManager.renameFile`) on purpose: Obsidian's automatic link update would rewrite the visible prose of referencing notes. Instead every resolving accept branch snapshots inbound links first (`collectInboundLinks`, feature-detected `metadataCache.getBacklinksForFile`, backlink-remediation.ts:45 — no-op if absent) and rewrites them afterwards with display text preserved byte-for-byte; embeds retarget without an alias (#485). Merge retargets links from the trashed source title to the surviving note.
 - `checkTitle` is silent: no notifications until a proposal is confirmed or auto-accepted. The Review toast is gated through `reviewAction()` and suppressed for `postOp` invocations (#366) and when auto-accept is on. The only surface during the AI call is a non-cancellable unified-sidebar in-progress row (`trackInProgress`, `index.ts:128`, `index.ts:216`; #577).
