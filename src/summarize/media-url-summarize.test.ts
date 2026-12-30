@@ -60,6 +60,7 @@ vi.mock('../shared', async () => ({
 	...(await vi.importActual<typeof import('../shared/prose-reduction')>('../shared/prose-reduction')),
 	...(await vi.importActual<typeof import('../shared/media-embed')>('../shared/media-embed')),
 	...(await vi.importActual<typeof import('../shared/vanished-note')>('../shared/vanished-note')),
+	settleOnThrow: (await vi.importActual<typeof import('../shared/notifications')>('../shared/notifications')).settleOnThrow,
 	FolderPickerModal: vi.fn(),
 	findAudioEmbeds: vi.fn().mockReturnValue([]),
 	getMarkdownFiles: vi.fn().mockReturnValue([]),
@@ -260,7 +261,7 @@ describe('SummarizeModule media URLs (#488)', () => {
 			vi.spyOn(console, 'warn').mockImplementation(() => {});
 			const checkpoints = await settle(false);
 			expect(checkpoints.complete).toHaveBeenCalledTimes(1);
-			expect(checkpoints.completeItem).toHaveBeenCalledTimes(1);
+			expect(checkpoints.completeItem).toHaveBeenCalledTimes(2);
 			expect(notifications._handle.error).not.toHaveBeenCalled();
 		});
 
@@ -269,6 +270,16 @@ describe('SummarizeModule media URLs (#488)', () => {
 			expect(checkpoints.complete).not.toHaveBeenCalled();
 			expect(notifications._handle.error).toHaveBeenCalledWith(expect.stringContaining('Summarization failed'));
 		});
+	});
+
+	it('settles the toast when the checkpoint cannot be written', async () => {
+		const file = new TFile('notes/video.md') as unknown as ObsidianTFile;
+		vi.mocked(getMarkdownFiles).mockReturnValue([file]);
+		const checkpoints = createMockCheckpointManager();
+		checkpoints.create.mockRejectedValue(new Error('disk full'));
+		module = build(vi.fn().mockResolvedValue({ text: TRANSCRIPT }), checkpoints);
+		await expect(module.scanVault(undefined, true)).rejects.toThrow('disk full');
+		expect(notifications._handle.error).toHaveBeenCalledWith('Summarization failed -- disk full');
 	});
 
 	describe('downloaded media embeds (#561)', () => {

@@ -364,10 +364,16 @@ describe('IntakeModule', () => {
 
 			handlers['create'](makeFile('Inbox/bad.md'));
 			await flushDebounce();
+			expect(deps.fireOnFile).toHaveBeenCalledTimes(1);
+
+			store.set('Inbox/bad.md', 'second text');
+			handlers['create'](makeFile('Inbox/bad.md'));
+			await flushDebounce();
 			expect(deps.fireOnFile).toHaveBeenCalledTimes(2);
 			expect(notifications.notifyError).toHaveBeenCalledTimes(1);
 			expect(warn).toHaveBeenCalledTimes(1);
 
+			store.set('Inbox/bad.md', 'third text');
 			handlers['modify'](makeFile('Inbox/bad.md'));
 			await flushDebounce();
 			expect(deps.fireOnFile).toHaveBeenCalledTimes(3);

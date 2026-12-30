@@ -115,13 +115,13 @@ describe('RemModule auto-accept (#228)', () => {
 		vi.restoreAllMocks();
 	});
 
-	function build(shouldAutoAccept: () => boolean): RemModule {
+	function build(shouldAutoAccept: () => boolean, checkpointManager = createMockCheckpointManager()): RemModule {
 		return new RemModule(
 			makeModuleDeps({
 				plugin: mockPlugin as never,
 				getSettings: () => settings,
 				notifications,
-				checkpointManager: createMockCheckpointManager() as never,
+				checkpointManager: checkpointManager as never,
 				registrar: new CommandRegistrar(mockPlugin as never),
 			}),
 			shouldAutoAccept
@@ -155,5 +155,22 @@ describe('RemModule auto-accept (#228)', () => {
 		expect(pending).toHaveLength(1);
 		expect(pending[0].status).toBe('pending');
 		expect(pending[0].candidates).toHaveLength(1);
+	});
+
+	it.each(['scan', 'resume'])('a folder %s goes on when a note disappears before its links are written', async (kind) => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		settings.autoAccept.rem = true;
+		(mockPlugin.app.vault as { getMarkdownFiles?: unknown }).getMarkdownFiles = vi.fn(() => [sourceFile]);
+		processSpy.mockRejectedValue(new Error('ENOENT'));
+		const checkpointManager = createMockCheckpointManager();
+		const mod = build(() => settings.autoAccept.rem, checkpointManager);
+		await mod.onload();
+
+		if (kind === 'scan') await mod.remScanDirectory(undefined, true);
+		else await mod.resumeFromCheckpoint({ id: 'cp', remainingItems: [{ id: 'r', label: '', payload: { filePath: 'notes/ml.md' } }] } as never);
+
+		expect(processSpy).toHaveBeenCalledTimes(1);
+		expect(checkpointManager.completeItem).toHaveBeenCalledTimes(1);
+		expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
 	});
 });

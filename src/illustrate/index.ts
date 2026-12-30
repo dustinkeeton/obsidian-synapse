@@ -415,7 +415,7 @@ export class IllustrateModule implements FeatureModule {
 					cacheUses.push(cacheUse);
 					if (id) {
 						created.push(id);
-						if (await this.maybeAutoAccept(id, true)) autoAccepted++;
+						if (await runUnlessGone(this.plugin.app, file, () => this.maybeAutoAccept(id, true))) autoAccepted++;
 					}
 				}
 				await this.checkpointManager.completeItem(checkpointId, items[i].id);

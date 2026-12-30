@@ -72,6 +72,7 @@ export function deviceId(app: App): string {
 export class IntakeClaims {
 	private device: string | null = null;
 	private readonly waits = new Map<number, () => void>();
+	private stopped = false;
 
 	constructor(private readonly app: App, private readonly confirmMs: number) {}
 
@@ -82,11 +83,28 @@ export class IntakeClaims {
 		return holder && holder.device !== this.id() ? CLAIM_TTL_MS - (now - holder.at) : 0;
 	}
 
-	/** Write this device's claim unless another holds the note, then wait for sync. False when unloaded meanwhile. */
+	/** True once disposed: nothing may be claimed or scheduled any more. */
+	get disposed(): boolean {
+		return this.stopped;
+	}
+
+	/** True when this device's claim is on this content and holds the note. */
+	heldHere(content: string): boolean {
+		return claimHolder(content, Date.now())?.device === this.id();
+	}
+
+	/**
+	 * Write this device's claim, then wait for sync. Returns at once, writing nothing,
+	 * when another device holds the note. False when disposed meanwhile.
+	 */
 	async claim(file: TFile): Promise<boolean> {
-		await this.app.vault.process(file, (content) =>
-			this.heldElsewhereFor(content) > 0 ? content : withClaim(content, { device: this.id(), at: Date.now() }));
-		return this.confirmMs > 0 ? this.wait() : true;
+		let written = false;
+		await this.app.vault.process(file, (content) => {
+			written = !this.stopped && this.heldElsewhereFor(content) === 0;
+			return written ? withClaim(content, { device: this.id(), at: Date.now() }) : content;
+		});
+		if (this.stopped) return false;
+		return written && this.confirmMs > 0 ? this.wait() : true;
 	}
 
 	/** Remove this device's claim, leaving any other device's. */
@@ -97,6 +115,7 @@ export class IntakeClaims {
 	}
 
 	dispose(): void {
+		this.stopped = true;
 		for (const [handle, cancel] of this.waits) {
 			window.clearTimeout(handle);
 			cancel();

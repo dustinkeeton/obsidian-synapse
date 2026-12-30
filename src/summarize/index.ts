@@ -9,7 +9,7 @@ import {
 	stripUnresolvedLinks, wikilinkTargets,
 	scanScopeLabel, type ScanTarget, revealSettingsSection, VIDEO_SETTINGS_SECTION,
 } from '../shared';
-import { jobOpId, runUnlessGone } from '../shared';
+import { jobOpId, runUnlessGone, settleOnThrow } from '../shared';
 import type { CacheUse, Checkpoint, CheckpointWorkItem, DeferredTask, ModuleDeps, FeatureModule } from '../shared';
 import { OperationHandle } from '../shared';
 import { isSupportedUrl, detectPlatform, isEffectivelyEmptyProse } from '../shared';
@@ -218,7 +218,10 @@ export class SummarizeModule implements FeatureModule {
 						this.getSettings().summarize.combineSummaries
 					);
 				}));
-				if (!result) continue;
+				if (!result) {
+					await this.checkpointManager.completeItem(checkpoint.id, item.id);
+					continue;
+				}
 
 				totalInline += result.inlineCompleted;
 				totalEnrichment += result.enrichmentCompleted;
@@ -1030,83 +1033,88 @@ export class SummarizeModule implements FeatureModule {
 		let totalLinksUpdated = 0;
 		const cacheUses: CacheUse[] = [];
 
-		// Create checkpoint for resumability
-		const checkpointItems: CheckpointWorkItem[] = filesWithTargets.map((ft, i) => ({
-			id: `sum-${i}-${ft.file.path}`,
-			label: ft.file.path,
-			payload: { filePath: ft.file.path },
-		}));
-		const checkpoint = await this.checkpointManager.create({
-			module: 'summarize',
-			operationLabel: `Summarize: vault scan${folderLabel ? ` (${folderLabel})` : ''}`,
-			items: checkpointItems,
-		});
+		await settleOnThrow(genOp, 'Summarization failed', async () => {
+			// Create checkpoint for resumability
+			const checkpointItems: CheckpointWorkItem[] = filesWithTargets.map((ft, i) => ({
+				id: `sum-${i}-${ft.file.path}`,
+				label: ft.file.path,
+				payload: { filePath: ft.file.path },
+			}));
+			const checkpoint = await this.checkpointManager.create({
+				module: 'summarize',
+				operationLabel: `Summarize: vault scan${folderLabel ? ` (${folderLabel})` : ''}`,
+				items: checkpointItems,
+			});
 
-		// Register deferred task for sidebar refresh (I1)
-		await this.checkpointManager.addDeferredTask(checkpoint.id, {
-			id: generateId(),
-			type: 'refresh-sidebar-view',
-			data: {},
-		});
+			// Register deferred task for sidebar refresh (I1)
+			await this.checkpointManager.addDeferredTask(checkpoint.id, {
+				id: generateId(),
+				type: 'refresh-sidebar-view',
+				data: {},
+			});
 
-		try {
-			for (let i = 0; i < filesWithTargets.length; i++) {
-				if (genOp.cancelled) break;
+			try {
+				for (let i = 0; i < filesWithTargets.length; i++) {
+					if (genOp.cancelled) break;
 
-				const { file } = filesWithTargets[i];
-				genOp.progress(i + 1, filesWithTargets.length, 'Processing files');
+					const { file } = filesWithTargets[i];
+					genOp.progress(i + 1, filesWithTargets.length, 'Processing files');
 
-				// Re-read content AND re-scan targets at processing time so
-				// line numbers match the current file state (content may have
-				// changed since the initial scan, e.g. a previous file's
-				// enrichment callback modifying this file).
-				// #483: slot taken before the read so nothing mutates the note before the write
-				const result = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(file.path, async () => {
-					const content = await this.plugin.app.vault.read(file);
-					const targets = this.collectTargets(content, file.path);
-					if (targets.length === 0) return null;
-					return this.processTargetsForFile(
-						file,
-						targets,
-						genOp,
-						content,
-						this.getSettings().summarize.combineSummaries
+					// Re-read content AND re-scan targets at processing time so
+					// line numbers match the current file state (content may have
+					// changed since the initial scan, e.g. a previous file's
+					// enrichment callback modifying this file).
+					// #483: slot taken before the read so nothing mutates the note before the write
+					const result = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(file.path, async () => {
+						const content = await this.plugin.app.vault.read(file);
+						const targets = this.collectTargets(content, file.path);
+						if (targets.length === 0) return null;
+						return this.processTargetsForFile(
+							file,
+							targets,
+							genOp,
+							content,
+							this.getSettings().summarize.combineSummaries
+						);
+					}));
+					if (!result) {
+						await this.checkpointManager.completeItem(checkpoint.id, checkpointItems[i].id);
+						continue;
+					}
+
+					totalInline += result.inlineCompleted;
+					totalEnrichment += result.enrichmentCompleted;
+					totalLinksUpdated += result.linksUpdated;
+					cacheUses.push(...result.cacheUses);
+
+					this.fireEnrichmentCallbacks(file.path, result);
+
+					// Save checkpoint progress
+					await this.checkpointManager.completeItem(
+						checkpoint.id,
+						checkpointItems[i].id
 					);
-				}));
-				if (!result) continue;
-
-				totalInline += result.inlineCompleted;
-				totalEnrichment += result.enrichmentCompleted;
-				totalLinksUpdated += result.linksUpdated;
-				cacheUses.push(...result.cacheUses);
-
-				this.fireEnrichmentCallbacks(file.path, result);
-
-				// Save checkpoint progress
-				await this.checkpointManager.completeItem(
-					checkpoint.id,
-					checkpointItems[i].id
-				);
+				}
+			} catch (error) {
+				const msg = error instanceof Error ? error.message : String(error);
+				genOp.error(`Summarization failed -- ${msg}`);
+				return;
 			}
-		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			genOp.error(`Summarization failed -- ${msg}`);
-			return;
-		}
 
-		if (genOp.cancelled) {
-			// Discard checkpoint on user cancellation (C3)
-			await this.checkpointManager.discard(checkpoint.id);
-		} else {
-			// Mark checkpoint completed and dispatch deferred tasks (I1)
-			const tasks = await this.checkpointManager.complete(checkpoint.id);
-			this.dispatchDeferredTasks(tasks);
-			const parts: string[] = [];
-			if (totalInline > 0) parts.push(`${totalInline} inline summaries`);
-			if (totalEnrichment > 0) parts.push(`${totalEnrichment} notes created`);
-			if (totalLinksUpdated > 0) parts.push(`${totalLinksUpdated} links updated`);
-			genOp.finish(withCacheReport(`Done -- ${parts.join(', ')}`, cacheUses, 'summary'));
-		}
+			if (genOp.cancelled) {
+				// Discard checkpoint on user cancellation (C3)
+				await this.checkpointManager.discard(checkpoint.id);
+			} else {
+				// Mark checkpoint completed and dispatch deferred tasks (I1)
+				const tasks = await this.checkpointManager.complete(checkpoint.id);
+				this.dispatchDeferredTasks(tasks);
+				const parts: string[] = [];
+				if (totalInline > 0) parts.push(`${totalInline} inline summaries`);
+				if (totalEnrichment > 0) parts.push(`${totalEnrichment} notes created`);
+				if (totalLinksUpdated > 0) parts.push(`${totalLinksUpdated} links updated`);
+				genOp.finish(withCacheReport(`Done -- ${parts.join(', ')}`, cacheUses, 'summary'));
+			}
+		});
 	}
 
 	private isExcluded(file: TFile): boolean {

@@ -120,13 +120,13 @@ describe('ElaborationModule auto-accept (#228)', () => {
 		vi.restoreAllMocks();
 	});
 
-	function build(shouldAutoAccept: () => boolean): ElaborationModule {
+	function build(shouldAutoAccept: () => boolean, checkpointManager = createMockCheckpointManager()): ElaborationModule {
 		return new ElaborationModule(
 			makeModuleDeps({
 				plugin: mockPlugin as never,
 				getSettings: () => settings,
 				notifications,
-				checkpointManager: createMockCheckpointManager() as never,
+				checkpointManager: checkpointManager as never,
 				registrar: new CommandRegistrar(mockPlugin),
 				noteQueue: new NoteOperationQueue(),
 			}),
@@ -196,5 +196,18 @@ describe('ElaborationModule auto-accept (#228)', () => {
 		expect(beforeCall).toHaveBeenCalledTimes(1);
 		expect(notifications.jobOps.list('j1').map((op) => op.id)).toEqual(['scan-notes/topic.md@job:j1']);
 		expect(await mod.getPendingProposals()).toHaveLength(1);
+	});
+
+	it('a resumed scan completes when a note disappears before it is checked', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		mockPlugin.app.vault.read.mockRejectedValue(new Error('ENOENT'));
+		mockPlugin.app.vault.cachedRead.mockRejectedValue(new Error('ENOENT'));
+		const checkpointManager = createMockCheckpointManager();
+		const mod = build(() => false, checkpointManager);
+		await mod.onload();
+
+		await mod.resumeFromCheckpoint({ id: 'cp', remainingItems: [{ id: 'p', label: '', payload: { notePath: 'notes/topic.md' } }] } as never);
+
+		expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
 	});
 });

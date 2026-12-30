@@ -193,7 +193,7 @@ export class EnrichmentModule implements FeatureModule {
 			let autoAcceptedCount = 0;
 			if (this.shouldAutoAccept()) {
 				for (const { id, notePath } of createdProposals) {
-					if (await this.noteQueue.run(notePath, () => this.maybeAutoAccept(id, true))) {
+					if (await runUnlessGone(this.plugin.app, { path: notePath }, () => this.noteQueue.run(notePath, () => this.maybeAutoAccept(id, true)))) {
 						autoAcceptedCount++;
 					}
 				}
@@ -385,7 +385,7 @@ export class EnrichmentModule implements FeatureModule {
 			let autoAcceptedCount = 0;
 			if (this.shouldAutoAccept()) {
 				for (const { id, notePath } of createdProposals) {
-					if (await this.noteQueue.run(notePath, () => this.maybeAutoAccept(id, true))) {
+					if (await runUnlessGone(this.plugin.app, { path: notePath }, () => this.noteQueue.run(notePath, () => this.maybeAutoAccept(id, true)))) {
 						autoAcceptedCount++;
 					}
 				}

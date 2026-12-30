@@ -284,7 +284,7 @@ export class RemModule implements FeatureModule {
 						await this.store.save(proposal);
 						created++;
 						createdProposalIds.push(proposal.id);
-						if (await this.maybeAutoAccept(proposal, true)) autoAcceptedCount++;
+						if (await runUnlessGone(this.plugin.app, file, () => this.maybeAutoAccept(proposal, true))) autoAcceptedCount++;
 					}
 
 					await this.checkpointManager.completeItem(checkpoint.id, checkpointItems[i].id);
@@ -375,7 +375,7 @@ export class RemModule implements FeatureModule {
 						const proposal = this.buildProposal(file.path, candidates);
 						await this.store.save(proposal);
 						createdProposalIds.push(proposal.id);
-						if (await this.maybeAutoAccept(proposal, true)) autoAcceptedCount++;
+						if (await runUnlessGone(this.plugin.app, file, () => this.maybeAutoAccept(proposal, true))) autoAcceptedCount++;
 					}
 
 					await this.checkpointManager.completeItem(checkpoint.id, item.id);

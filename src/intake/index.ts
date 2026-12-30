@@ -90,8 +90,8 @@ export class IntakeModule implements FeatureModule {
 	private readonly inFlight = new Set<TFile>();
 	/** Paths whose processing failure has already been toasted this session (#462). */
 	private readonly failureNotified = new Set<string>();
-	/** Content each failed note had, and whether another device has tried it since. */
-	private readonly failed = new Map<string, { content: string; triedElsewhere: boolean }>();
+	/** Text each failed note had, so this device tries a text once per session. */
+	private readonly failed = new Map<string, string>();
 	private readonly claims: IntakeClaims;
 	/** Startup catch-up scan timer handle (#462). */
 	private catchupTimer: number | null = null;
@@ -306,6 +306,9 @@ export class IntakeModule implements FeatureModule {
 	 * arriving (chunked sync, the user still typing) — see #222.
 	 */
 	private scheduleFlush(path: string, extraDelayMs = 0): void {
+		if (this.claims.disposed) {
+			return;
+		}
 		this.pending.add(path);
 
 		const existing = this.timers.get(path);
@@ -356,19 +359,22 @@ export class IntakeModule implements FeatureModule {
 
 		this.inFlight.add(file);
 		try {
-			if (!(await this.readIfOurs(file))) {
-				return;
-			}
-			if (!(await this.claims.claim(file))) {
+			const before = await this.readIfOurs(file);
+			if (!before || !(await this.claims.claim(file))) {
 				return;
 			}
 			// Another device's claim, or its finished note, may have synced in over ours.
-			const parsed = await this.readIfOurs(file);
-			if (!parsed) {
+			const settled = await this.readIfOurs(file);
+			if (!settled || this.claims.disposed) {
+				return;
+			}
+			// An edit during the wait fired no debounce (in flight), and one synced in can erase the claim.
+			if (!this.claims.heldHere(settled.content) || withoutClaims(settled.content) !== withoutClaims(before.content)) {
+				this.scheduleFlush(file.path);
 				return;
 			}
 
-			const route = this.dispatcher.route(file, parsed);
+			const route = this.dispatcher.route(file, settled.parsed);
 			await this.execute(file, route);
 			this.failed.delete(path);
 		} catch (error) {
@@ -384,8 +390,8 @@ export class IntakeModule implements FeatureModule {
 		}
 	}
 
-	/** The parsed note when this device may process it, else null. Re-schedules a note another device holds. */
-	private async readIfOurs(file: TFile): Promise<ParsedNote | null> {
+	/** The note when this device may process it, else null. Re-schedules a note another device holds. */
+	private async readIfOurs(file: TFile): Promise<{ content: string; parsed: ParsedNote } | null> {
 		const content = await this.plugin.app.vault.read(file);
 		const parsed = parseFrontmatter(content);
 
@@ -394,27 +400,24 @@ export class IntakeModule implements FeatureModule {
 			return null;
 		}
 
-		const failure = this.failed.get(file.path);
 		const heldMs = this.claims.heldElsewhereFor(content);
 		if (heldMs > 0) {
-			if (failure) failure.triedElsewhere = true;
 			this.scheduleFlush(file.path, heldMs);
 			return null;
 		}
 
-		// Both devices failed on this text; retrying each other's release would never end.
-		if (failure?.triedElsewhere && failure.content === withoutClaims(content)) {
+		// Two devices retrying on each other's release would never end.
+		if (this.failed.get(file.path) === withoutClaims(content)) {
 			return null;
 		}
-		return parsed;
+		return { content, parsed };
 	}
 
 	/** Give up the claim on a failed note, so another device can try it at once. */
 	private async releaseFailed(file: TFile): Promise<void> {
 		try {
 			await this.claims.release(file);
-			const content = withoutClaims(await this.plugin.app.vault.read(file));
-			this.failed.set(file.path, { content, triedElsewhere: false });
+			this.failed.set(file.path, withoutClaims(await this.plugin.app.vault.read(file)));
 		} catch (error) {
 			console.warn('[Synapse] Could not release an intake note:', redactError(error));
 		}

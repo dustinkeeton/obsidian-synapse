@@ -114,7 +114,7 @@ This means edits, re-syncs, or the move itself won't trigger a second pass. The 
 
 If several devices sync the same vault, only one of them processes each new note. The device that gets there first adds a temporary `synapse-processing-…` property to the note, waits about 15 seconds for your sync to deliver any other device's claim, then starts. The property is removed when the note is done.
 
-- **If processing fails**, the claim is dropped so another device can try. This is how a desktop finishes a TikTok link captured on a phone.
+- **If processing fails**, the claim is dropped so another device can try. This is how a desktop finishes a TikTok link captured on a phone. Each device tries a note once; edit the note or restart Obsidian to try again.
 - **If a device stops mid-run** (closed, asleep, offline), its claim expires after 30 minutes. The next device with Obsidian open then takes over.
 - **Update Synapse on every device.** An older version ignores claims.
 - **Keep "Mark processed in frontmatter" on.** Without the stamp, another device cannot tell the note is done.

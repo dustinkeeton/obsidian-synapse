@@ -13,7 +13,8 @@ Decisions that cross a locked constraint (stack, dependencies, platform boundari
 **Decision**:
 - A device claims a note in its frontmatter, waits 15 s for sync, and goes on only if its claim is the earliest.
 - Each device has its own claim key, so a sync that merges line by line still leaves valid YAML.
-- A failed run releases its claim, so a desktop can finish what a phone could not.
+- An edit during the wait starts the settle window again.
+- A failed run releases its claim, so a desktop can finish what a phone could not. Each device tries the same text once per session.
 - The in-flight guard follows the file, not its path.
 
 **Alternatives considered**:

@@ -506,6 +506,25 @@ describe('IllustrateModule', () => {
 			expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
 		});
 
+		it('completes when a note disappears before its visuals are inserted', async () => {
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+			autoAccept = true;
+			settings.illustrate.mermaid = true;
+			const file = mockFile('notes/a.md');
+			app.vault.getMarkdownFiles.mockReturnValue([file]);
+			app.vault.cachedRead.mockResolvedValue('word '.repeat(100));
+			app.vault.getAbstractFileByPath.mockReturnValue(file);
+			app.vault.process.mockRejectedValue(new Error('ENOENT'));
+			app.vault.adapter.exists.mockResolvedValue(false);
+			vi.spyOn(NoteAnalyzer.prototype, 'analyze').mockResolvedValue([
+				{ kind: 'diagram', anchor: '## Lifecycle', caption: 'L', rationale: '', mermaid: 'flowchart TD\nA' },
+			]);
+			await module.scanVault('notes', true);
+			expect(app.vault.process).toHaveBeenCalledTimes(1);
+			expect(checkpointManager.completeItem).toHaveBeenCalledTimes(1);
+			expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
+		});
+
 		it('honors a declined confirmation', async () => {
 			app.vault.getMarkdownFiles.mockReturnValue([mockFile('notes/a.md')]);
 			notifications.confirm.mockResolvedValue(false);

@@ -8,7 +8,7 @@ Watches a configurable intake folder and auto-processes newly added/settled note
 
 ## Public API
 
-Exported from `index.ts` (`index.ts:27-36`, `index.ts:788`):
+Exported from `index.ts` (`index.ts:27-36`, `index.ts:791`):
 
 ```ts
 // index.ts:74 — class IntakeModule
@@ -64,7 +64,7 @@ function renderIntakeSettings(ctx: SettingsSectionContext): void
 
 `IntakeDispatcher.route` (intake-dispatcher.ts:25) maps a note to a branch. A note is "bare URL" only when the body contains exactly one URL and nothing but whitespace remains after removing it (`bareUrl`, intake-dispatcher.ts:58). The URL is then classified via `classifyUrl`.
 
-| Body shape | `classifyUrl` type | Route `kind` | Branch (execute, index.ts:496) |
+| Body shape | `classifyUrl` type | Route `kind` | Branch (execute, index.ts:499) |
 |------------|--------------------|--------------|--------------------------------|
 | Not a bare URL (prose / 0 / multiple URLs) | — | `general` | `deps.fireOnFile` |
 | Bare URL | `video` or `audio` | `transcription` | `deps.transcribeUrlToNote` → `deps.fireOnFile` |
@@ -81,7 +81,7 @@ vault create/modify event
              OR isAdoptionCandidate (index.ts:245; #455)
         -->  not isPathExcluded(...,'intake',...)  -->  not inFlight
   --> scheduleFlush(path, extraDelayMs = 0) (index.ts:308): per-path debounce, resets timer on every event
-        settleWindowMs (index.ts:331) = intake.settleSeconds * 1000
+        settleWindowMs (index.ts:334) = intake.settleSeconds * 1000
         (fallback DEBOUNCE_MS=5000ms when missing/not a positive number, index.ts:44)
 
 startup catch-up scan (#462), armed by onload via workspace.onLayoutReady + CATCHUP_DELAY_MS (index.ts:122)
@@ -89,17 +89,17 @@ startup catch-up scan (#462), armed by onload via workspace.onLayoutReady + CATC
         isInIntakeFolder AND not isPathExcluded AND not pending AND not inFlight
         sort by stat.mtime ascending --> skip stamped (isFileProcessed, index.ts:178)
         first CATCHUP_MAX_NOTES=10 --> scheduleFlush(path, i * CATCHUP_STAGGER_MS=2000)
-  --> flush(path) (index.ts:344) after the note is quiet for the full window:
-        path outside intake folder --> maybeAdoptCapture(file) (index.ts:442), return
-        readIfOurs (index.ts:388): stop if SYNAPSE_PROCESSED_FLAG truthy (isProcessed, index.ts:479) or another device holds the note
+  --> flush(path) (index.ts:347) after the note is quiet for the full window:
+        path outside intake folder --> maybeAdoptCapture(file) (index.ts:445), return
+        readIfOurs (index.ts:394): stop if SYNAPSE_PROCESSED_FLAG truthy (isProcessed, index.ts:482) or another device holds the note
         claims.claim(file): write this device's claim, wait 15 s for sync --> readIfOurs again
         dispatcher.route(file, parsed) --> execute(file, route)
-  --> execute (index.ts:496):
+  --> execute (index.ts:499):
         snapshot originalPath (organize mutates file.path on rename)
         transcription: deps.transcribeUrlToNote(url, mediaType, file) --> deps.fireOnFile
-        article:       fetchArticleContent(url) --> appendArticleContent (index.ts:543) --> deps.fireOnFile
+        article:       fetchArticleContent(url) --> appendArticleContent (index.ts:546) --> deps.fireOnFile
         general:       deps.fireOnFile
-        markProcessedAndMaybeMove (index.ts:575) --> optional writeCaptureBreadcrumb (index.ts:671)
+        markProcessedAndMaybeMove (index.ts:578) --> optional writeCaptureBreadcrumb (index.ts:674)
 ```
 
 `transcribeUrlToNote` implementation is `appendUrlTranscript` (`src/transcription/insert-url-transcript.ts:77`), wired at `main.ts:76-83`: `UrlTranscriptionRouter.transcribe(url)` → `buildUrlTranscriptBlock(result, url, video.embedInNote)` → `vault.process` append under operation toast `intake-url-<path>`; on error the toast reports and the error is rethrown so the note stays un-stamped. No speech (#524) resolves instead: notice, nothing appended, note stamped (final, not retriable).
@@ -109,10 +109,11 @@ startup catch-up scan (#462), armed by onload via workspace.onLayoutReady + CATC
 Devices syncing one vault each see a new note. `IntakeClaims` (`claim.ts`) lets one of them process it.
 
 - Claim: frontmatter `synapse-processing-<device id>: <ISO time>`, one key per device, so a line-by-line sync merge stays valid YAML. The write replaces every claim, and is skipped while another device holds the note.
-- Sequence in `flush`: `readIfOurs` (index.ts:388) -> `claims.claim(file)` (write, wait `CLAIM_CONFIRM_MS` = 15000 for sync) -> `readIfOurs` again -> route.
+- Sequence in `flush`: `readIfOurs` (index.ts:394) -> `claims.claim(file)` (write, wait `CLAIM_CONFIRM_MS` = 15000 for sync; returns at once when another device holds the note) -> `readIfOurs` again -> route.
+- After the wait the note must still carry this device's holding claim (`heldHere`) and the same text; else it is re-scheduled for a full settle window, since an edit during the wait fires no debounce and a synced one can erase the claim.
 - Holder (`claimHolder`): earliest claim younger than `CLAIM_TTL_MS` (30 min), then lowest device id. A device that does not hold the note re-schedules it for when the claim expires.
 - Success: `stampProcessed` removes every claim. With `markProcessed` off, the claim is released instead, so a later sync event can start another run.
-- Failure: `releaseFailed` (index.ts:413) removes this device's claim, so another device can try at once. `failed` keeps the text that failed; once another device has claimed it too (`triedElsewhere`), the same text is not retried in this session.
+- Failure: `releaseFailed` (index.ts:417) removes this device's claim, so another device can try at once. `failed` keeps the text that failed; this device does not retry the same text in this session (an edit or a restart does), so two failing devices cannot retry each other's releases forever.
 - Device id: `app.loadLocalStorage('synapse-device-id')`, outside the vault, created on first use; feature-detected (typed from Obsidian 1.8.7), else one id per session.
 - Limits: every device must run a version with claims; a sync slower than `CLAIM_CONFIRM_MS` can still let two devices run.
 
@@ -124,32 +125,32 @@ Event-driven watching misses two cases: a note synced in while Obsidian was clos
 - Everything downstream (settle window, idempotency guard, routing, stamp, move, breadcrumb) is unchanged; a note beyond the cap is picked up on the next startup or its next event.
 - `onunload` clears the catch-up timer; the scan is a no-op if intake was disabled after load.
 
-Failure notices are once-per-session per path (`reportFailure`, index.ts:424; `failureNotified` set): the first failure toasts via `notifications.notifyError`, repeats only `console.warn`. A `modify` event for the path clears the entry so edited content gets a fresh toast.
+Failure notices are once-per-session per path (`reportFailure`, index.ts:427; `failureNotified` set): the first failure toasts via `notifications.notifyError`, repeats only `console.warn`. A `modify` event for the path clears the entry so edited content gets a fresh toast.
 
 ## Shared-Capture Adoption (#455)
 
 Off by default (`intake.adoptSharedCaptures`). Targets Obsidian's mobile share receiver, which creates the note at the vault root.
 
 - `isAdoptionCandidate` (index.ts:245): `adoptSharedCaptures === true` AND event kind is `create` (never `modify`) AND path has no `/` (vault root) AND `intakeFolder` is non-blank.
-- `maybeAdoptCapture` (index.ts:442): re-checks the toggle; skips already-stamped notes; requires `dispatcher.bareUrl(body)` non-null AND `classifyUrl(url).type !== 'unknown'`; then `moveNote(file, intakeFolder)` and `scheduleFlush(file.path)` (a rename fires no create/modify event, so the adopted note is re-queued explicitly).
+- `maybeAdoptCapture` (index.ts:445): re-checks the toggle; skips already-stamped notes; requires `dispatcher.bareUrl(body)` non-null AND `classifyUrl(url).type !== 'unknown'`; then `moveNote(file, intakeFolder)` and `scheduleFlush(file.path)` (a rename fires no create/modify event, so the adopted note is re-queued explicitly).
 - Anything else (prose, multiple URLs, unclassifiable link) is left where the user created it.
-- Failure → `notifications.notifyError('Could not adopt shared capture ...')` (index.ts:466); the note is not moved.
+- Failure → `notifications.notifyError('Could not adopt shared capture ...')` (index.ts:469); the note is not moved.
 
 ## Processing Semantics
 
 - Idempotency: a note carrying `synapse-processed` (boolean `true` or string `'true'`) is never reprocessed; this also suppresses the modify echo from the flag-stamp write.
 - In-flight guard: `inFlight` holds the `TFile`s being flushed, compared by current path (`isInFlight`, index.ts:234), so a title or organize rename mid-run cannot let the note's next `modify` event start a second run.
 - Path exclusion: `isPathExcluded(file.path, 'intake', settings)` is checked before scheduling; excluded notes are silently skipped (#307).
-- Primary mover is organize (last pipeline phase inside `fireOnFile`), which relocates a note only under `autoAccept.organize`; otherwise it leaves a pending move / new-directory proposal. `moveWhenDone` is a FALLBACK mover (index.ts:593-600), applied only when organize left the note inside the intake folder (pending proposal / no-op). A pending organize proposal follows the note there (#654), and organize never proposes the intake folder, its capture log or the `moveWhenDone` folder (#655).
-- Stamp-before-move: the processed flag is written before any relocation (`stampProcessed`, index.ts:623) so idempotency survives the move's rename echo.
-- `moveNote` (index.ts:636) uses `fileManager.renameFile` so inbound links stay intact and `ensureFolder` to create the destination.
+- Primary mover is organize (last pipeline phase inside `fireOnFile`), which relocates a note only under `autoAccept.organize`; otherwise it leaves a pending move / new-directory proposal. `moveWhenDone` is a FALLBACK mover (index.ts:596-603), applied only when organize left the note inside the intake folder (pending proposal / no-op). A pending organize proposal follows the note there (#654), and organize never proposes the intake folder, its capture log or the `moveWhenDone` folder (#655).
+- Stamp-before-move: the processed flag is written before any relocation (`stampProcessed`, index.ts:626) so idempotency survives the move's rename echo.
+- `moveNote` (index.ts:639) uses `fileManager.renameFile` so inbound links stay intact and `ensureFolder` to create the destination.
 - Unqueued by design: stamp/move/breadcrumb writes run after every pipeline phase has released the note's `NoteOperationQueue` slot; `vault.process` callbacks re-derive from fresh content.
 
 ## Capture Log (#224)
 
-When `intake.captureLog` is true and a processed note actually left the intake folder (`movedOutOfIntake`, index.ts:614), a dated breadcrumb is written to `<intakeFolder>/<captureLogFolder>/<YYYY-MM-DD> — <title>.md` (default subfolder `_captured`). The capture-log subfolder is excluded from the watcher (`isInIntakeFolder`, index.ts:267; `captureLogPath`, index.ts:293) and breadcrumbs are stamped `synapse-processed: true` (defense-in-depth) so they are never re-ingested.
+When `intake.captureLog` is true and a processed note actually left the intake folder (`movedOutOfIntake`, index.ts:617), a dated breadcrumb is written to `<intakeFolder>/<captureLogFolder>/<YYYY-MM-DD> — <title>.md` (default subfolder `_captured`). The capture-log subfolder is excluded from the watcher (`isInIntakeFolder`, index.ts:267; `captureLogPath`, index.ts:293) and breadcrumbs are stamped `synapse-processed: true` (defense-in-depth) so they are never re-ingested.
 
-Collision policy (#227, `resolveBreadcrumbPath`, index.ts:717): two distinct notes that sanitize to the same dated title get a uniqueness suffix (` (2)`, ` (3)`, ...). Re-processing the same note overwrites its own breadcrumb idempotently (`breadcrumbTargets`, index.ts:749).
+Collision policy (#227, `resolveBreadcrumbPath`, index.ts:720): two distinct notes that sanitize to the same dated title get a uniqueness suffix (` (2)`, ` (3)`, ...). Re-processing the same note overwrites its own breadcrumb idempotently (`breadcrumbTargets`, index.ts:752).
 
 ## Configuration
 
@@ -170,13 +171,13 @@ All under `settings.intake` (`IntakeSettings`, `settings.ts:403`; defaults `DEFA
 
 | Condition | Handling |
 |-----------|----------|
-| File vanished before flush | `flush` returns silently (index.ts:346-348) |
+| File vanished before flush | `flush` returns silently (index.ts:349-351) |
 | Note deleted or moved away mid-run (`noteIsGone`) | `console.warn` only; no toast, no stamp |
-| Note already processed | `flush` returns before routing (idempotency, index.ts:363) |
-| Processing throws (transcription/fetch/pipeline) | Caught in `flush`; note left un-stamped (retriable), claim released; surfaced via `reportFailure` (index.ts:424) — `notifications.notifyError` once per session per path, then `console.warn`; cleared by a `modify` event |
+| Note already processed | `flush` returns before routing (idempotency, index.ts:364) |
+| Processing throws (transcription/fetch/pipeline) | Caught in `flush`; note left un-stamped (retriable), claim released; surfaced via `reportFailure` (index.ts:427) — `notifications.notifyError` once per session per path, then `console.warn`; cleared by a `modify` event |
 | No transcription tier for the URL (e.g. TikTok on mobile) | `transcribeUrlToNote` rethrows `NoTranscriptionPathError`; same un-stamped/retriable path; a synced desktop vault's watcher or its startup catch-up scan (#462) finishes it |
-| Adoption read/move fails | Caught in `maybeAdoptCapture`; `notifications.notifyError` (index.ts:466); note untouched |
-| Breadcrumb read fails during collision check | Treated as "not ours" → falls through to a suffix rather than clobbering (`breadcrumbTargets`, index.ts:749) |
+| Adoption read/move fails | Caught in `maybeAdoptCapture`; `notifications.notifyError` (index.ts:469); note untouched |
+| Breadcrumb read fails during collision check | Treated as "not ours" → falls through to a suffix rather than clobbering (`breadcrumbTargets`, index.ts:752) |
 | Empty/whitespace `intakeFolder` | Watches nothing; `isInIntakeFolder` returns false (index.ts:268-270); adoption disabled; catch-up scan schedules nothing |
 | Catch-up read of a candidate fails | Treated as processed (`isFileProcessed`, index.ts:178); skipped silently |
 
@@ -198,4 +199,4 @@ Architecture rule: intake imports no feature module. `fireOnFile` is `SynapseRun
 
 ## Unresolved Links (#581)
 
-- Fetched article text is run through `stripUnresolvedLinks` before it is appended (`appendArticleContent`, index.ts:551); the capture-log breadcrumb links only to the note it just moved.
+- Fetched article text is run through `stripUnresolvedLinks` before it is appended (`appendArticleContent`, index.ts:554); the capture-log breadcrumb links only to the note it just moved.

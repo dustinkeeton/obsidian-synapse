@@ -213,7 +213,7 @@ export class ElaborationModule implements FeatureModule {
 					const file = this.plugin.app.vault.getAbstractFileByPath(notePath);
 					if (!(file instanceof TFile)) continue;
 
-					const result = await this.detector.detect(file);
+					const result = await runUnlessGone(this.plugin.app, file, () => this.detector.detect(file));
 					if (!result) continue;
 
 					const outcome = await runUnlessGone(this.plugin.app, file, () => this.noteQueue.run(

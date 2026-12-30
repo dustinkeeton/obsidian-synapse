@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { App, Plugin, TFile as ObsidianTFile } from 'obsidian';
-import { CLAIM_CONFIRM_MS, CLAIM_TTL_MS, claimHolder, deviceId, withClaim, withoutClaims } from './claim';
+import { CLAIM_CONFIRM_MS, CLAIM_TTL_MS, IntakeClaims, claimHolder, deviceId, withClaim, withoutClaims } from './claim';
 import { IntakeModule } from './index';
 import { DEFAULT_SETTINGS } from '../settings';
 import type { NotificationManager } from '../shared';
@@ -65,6 +65,34 @@ describe('deviceId', () => {
 	});
 });
 
+describe('IntakeClaims', () => {
+	beforeEach(() => { vi.stubGlobal('window', globalThis); });
+	afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+	const file = new TFile('Inbox/voice.md') as unknown as ObsidianTFile;
+
+	it('is refused, with no wait left behind, when disposed while the claim is being written', async () => {
+		let finish!: () => void;
+		const written = new Promise<void>((resolve) => { finish = resolve; });
+		const setTimer = vi.spyOn(globalThis, 'setTimeout');
+		const claims = new IntakeClaims({ vault: { process: async (_file: unknown, fn: (data: string) => string) => { fn('body'); await written; } } } as unknown as App, 15_000);
+		const claimed = claims.claim(file);
+		claims.dispose();
+		finish();
+		expect(await claimed).toBe(false);
+		expect(setTimer).not.toHaveBeenCalled();
+	});
+
+	it('writes nothing and does not wait while another device holds the note', async () => {
+		const held = withClaim('body', { device: 'other', at: Date.now() });
+		const results: string[] = [];
+		const claims = new IntakeClaims({ vault: { process: async (_file: unknown, fn: (data: string) => string) => { results.push(fn(held)); } } } as unknown as App, 15_000);
+		expect(await claims.claim(file)).toBe(true);
+		expect(results).toEqual([held]);
+		expect(claims.heldHere(held)).toBe(false);
+	});
+});
+
 const SYNC_MS = 2000;
 const PIPELINE_MS = 20_000;
 const NOTE = 'Inbox/voice.md';
@@ -79,13 +107,14 @@ class Device {
 	readonly notifyError = vi.fn();
 	readonly runs = vi.fn<(path: string) => void>();
 	readonly intake: IntakeModule;
+	readonly settings = structuredClone(DEFAULT_SETTINGS);
 	pipeline: (file: ObsidianTFile) => Promise<void> = async () => {
 		await new Promise((resolve) => setTimeout(resolve, PIPELINE_MS));
 	};
 	private readonly handlers: Record<string, (file: ObsidianTFile) => void> = {};
 
 	constructor(confirmMs?: number, private readonly mode: SyncMode = 'newest') {
-		const settings = structuredClone(DEFAULT_SETTINGS);
+		const { settings } = this;
 		settings.intake.moveWhenDone = 'Done';
 		settings.intake.captureLog = false;
 		const missing = (path: string) => new Error(`ENOENT: no such file or directory, open '${path}'`);
@@ -281,6 +310,57 @@ describe('one note, several devices', () => {
 		a.write(NOTE, 'call the dentist today');
 		await vi.advanceTimersByTimeAsync(CLAIM_TTL_MS);
 		expect(totalRuns(a, b)).toBeGreaterThan(2);
+	});
+
+	it.each([5, 20])('ends the retries when both fail and notes settle for %s s', async (settleSeconds) => {
+		const [a, b] = await pair();
+		for (const device of [a, b]) {
+			device.settings.intake.settleSeconds = settleSeconds;
+			device.pipeline = async () => { throw new Error('offline'); };
+		}
+		a.write(NOTE, 'call the dentist');
+		await vi.advanceTimersByTimeAsync(5 * CLAIM_TTL_MS);
+		expect(a.runs).toHaveBeenCalledTimes(1);
+		expect(b.runs).toHaveBeenCalledTimes(1);
+	});
+
+	it('processes a note once when an edit on the other device erases the claim during the wait', async () => {
+		const [a, b] = await pair();
+		a.write(NOTE, 'call');
+		await vi.advanceTimersByTimeAsync(6500);
+		expect(claimLines(a.files.get(NOTE)?.content ?? '')).not.toBe('');
+		b.write(NOTE, 'call the dentist');
+		await vi.advanceTimersByTimeAsync(2 * CLAIM_TTL_MS);
+		expect(totalRuns(a, b)).toBe(1);
+		expect(a.files.get('Done/voice.md')?.content).toContain('call the dentist');
+	});
+
+	it('claims the note again when sync erased the claim but not the text', async () => {
+		const device = new Device();
+		await device.intake.onload();
+		let claimAtRun = '';
+		device.pipeline = async (file) => { claimAtRun = claimLines(device.files.get(file.path)?.content ?? ''); };
+		device.put(NOTE, 'call the dentist');
+		await vi.advanceTimersByTimeAsync(10_000);
+		device.put(NOTE, 'call the dentist');
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(device.runs).toHaveBeenCalledTimes(1);
+		expect(claimAtRun).not.toBe('');
+	});
+
+	it('waits for a note edited during the claim wait to settle again', async () => {
+		const device = new Device();
+		await device.intake.onload();
+		device.put(NOTE, 'draft');
+		await vi.advanceTimersByTimeAsync(19_000);
+		device.put(NOTE, (device.files.get(NOTE)?.content ?? '').replace('draft', 'draft half-typed senten'));
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(device.runs).not.toHaveBeenCalled();
+		device.put(NOTE, (device.files.get(NOTE)?.content ?? '').replace('senten', 'sentence'));
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(device.runs).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(device.runs).toHaveBeenCalledTimes(1);
 	});
 
 	it('takes over once the claim of a device that stopped mid-run expires', async () => {
