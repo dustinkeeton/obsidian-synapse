@@ -185,12 +185,12 @@ WARNING: REM auto-accept REWRITES note body text (inserts `[[wikilinks]]`). This
 
 `remScanDirectory` and `resumeFromCheckpoint` use `CheckpointManager` with module `'rem'`. Items tracked as `rem-{index}-{path}`. On error or cancel, all proposals created in the run are batch-rejected via `rejectProposalBatch()`.
 
-Resume re-checks exclusion rules silently (a path may have been excluded after checkpoint creation). Resume runs the same `gatherCandidates` pipeline as a fresh scan (literal + always-on semantic), so resumed items also get content-relevant links (#380). Resume opens `startOperation('Resuming REM scan', 'rem-resume', { kind: 'rem' })` (`index.ts:321-325`), so it shows as a cancellable in-progress sidebar row (#577).
+Resume re-checks exclusion rules silently (a path may have been excluded after checkpoint creation). Resume runs the same `gatherCandidates` pipeline as a fresh scan (literal + always-on semantic), so resumed items also get content-relevant links (#380). Resume opens `startOperation('Resuming REM scan', 'rem-resume', { kind: 'rem' })` (`index.ts:325-329`), so it shows as a cancellable in-progress sidebar row (#577).
 
 ## Exclusion Rules
 
 ```ts
-// index.ts:543-549
+// index.ts:551-557
 private isExcluded(file: TFile): boolean {
   const settings = this.getSettings();
   return (
@@ -227,7 +227,7 @@ Settings UI (`settings-section.ts`) renders only the `enabled` toggle, `confiden
 | Import | From |
 |--------|------|
 | `generateId`, `getMarkdownFiles`, `openScanFolderPicker`, `fireAndForget`, `isPathExcluded`, `matchesExcludeTag`, `findMatchingRule`, `redactError`, `reviewAction`, `trackAiCache`, `withCacheReport`, `settleOnThrow`, `scanScopeLabel`, `toScanScope`, `ScanTarget` (type) | `../shared` (index.ts:9) |
-| `NotificationManager`, `CheckpointManager`, `ModuleDeps`, `FeatureModule`, `NoteOperationQueue`, `CacheUse`, `DeferredTask`, `CheckpointWorkItem`, `Checkpoint` (inline `import('../shared')`, index.ts:321) | `../shared` (type-only, index.ts:5-7) |
+| `NotificationManager`, `CheckpointManager`, `ModuleDeps`, `FeatureModule`, `NoteOperationQueue`, `CacheUse`, `DeferredTask`, `CheckpointWorkItem`, `Checkpoint` (inline `import('../shared')`, index.ts:325) | `../shared` (type-only, index.ts:5-7) |
 | `CommandRegistrar` | `../commands` (type-only) |
 | `SynapseSettings`, `RemSettings` | `../settings` (type-only) |
 | `MentionScanner` | `./mention-scanner` |

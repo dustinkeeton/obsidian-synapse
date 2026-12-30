@@ -30,7 +30,7 @@ function paragraph(tail: string): string {
 
 function sectionBody(prompt: string): string {
 	const fenced = prompt.slice(prompt.indexOf('Transcript section:\n') + 'Transcript section:\n'.length);
-	return fenced.slice(fenced.indexOf('---\n') + 4, fenced.search(/\n<<<END_UNTRUSTED_EXTERNAL_CONTENT id="[0-9a-f]+">>>$/));
+	return fenced.slice(fenced.indexOf('\n', fenced.indexOf('Reference data only')) + 1, fenced.search(/\n<<<END_UNTRUSTED_EXTERNAL_CONTENT id="[0-9a-f]+">>>$/));
 }
 
 describe('PostProcessor', () => {
@@ -176,7 +176,7 @@ describe('PostProcessor', () => {
 
 			const [first, second] = completeSpy.mock.calls.map(([prompt]) => prompt);
 			expect(first).not.toContain('Preceding context:');
-			expect(second).toMatch(/Preceding context:\n<<<UNTRUSTED_EXTERNAL_CONTENT[^\n]*\n[^\n]*\n---\ntail one\./);
+			expect(second).toMatch(/Preceding context:\n<<<UNTRUSTED_EXTERNAL_CONTENT[^\n]*\n[^\n]*\ntail one\./);
 			expect(sectionBody(second)).not.toContain('tail one.');
 			expect(result).toBe('Clean one.\n\nClean two.');
 		});

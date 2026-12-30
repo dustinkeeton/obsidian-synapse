@@ -65,6 +65,7 @@ export class CheckpointRecoveryModule {
 	async checkForIncomplete(): Promise<void> {
 		const { checkpointManager, notifications } = this.deps;
 		try {
+			await checkpointManager.cleanup();
 			const incomplete = await checkpointManager.listIncomplete();
 			if (incomplete.length === 0) return;
 
@@ -80,8 +81,6 @@ export class CheckpointRecoveryModule {
 			if (proceed) {
 				await this.manage();
 			}
-
-			await checkpointManager.cleanup();
 		} catch (error) {
 			console.warn('[Synapse] Failed to check for incomplete checkpoints:', redactError(error));
 		}

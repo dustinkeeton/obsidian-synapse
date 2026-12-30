@@ -1,5 +1,5 @@
 ---
-last-updated: 2026-11-09
+last-updated: 2026-12-28
 ---
 
 # Checkpoints Module
@@ -30,7 +30,7 @@ class CheckpointRecoveryModule {
   onunload(): void                            // clears the startup timer
   discard(id: string): Promise<void>          // confirm -> checkpointManager.discard -> refreshView
   resume(id: string): Promise<void>           // checkpointManager.resume -> resumeHandlers[module] -> refreshView
-  checkForIncomplete(): Promise<void>         // startup prompt (Review -> manage()); then checkpointManager.cleanup(); errors swallowed
+  checkForIncomplete(): Promise<void>         // checkpointManager.cleanup() at every startup; then the prompt (Review -> manage()) when something was interrupted; errors swallowed
   manage(): Promise<void>                     // per checkpoint: Resume | More options -> Discard | Keep
 }
 

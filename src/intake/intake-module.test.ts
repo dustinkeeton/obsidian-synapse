@@ -15,6 +15,7 @@ interface MockVault {
 	createFolder: Mock<(path: string) => Promise<void>>;
 	getAbstractFileByPath: Mock<(path: string) => ObsidianTFile | null>;
 	getMarkdownFiles: Mock<() => ObsidianTFile[]>;
+	adapter: { exists: Mock<(path: string) => Promise<boolean>> };
 }
 interface MockWorkspace {
 	onLayoutReady: Mock<(cb: () => void) => void>;
@@ -143,6 +144,7 @@ describe('IntakeModule', () => {
 			getMarkdownFiles: vi.fn(() =>
 				[...store.keys()].filter((p) => p.endsWith('.md')).map(makeFile),
 			),
+			adapter: { exists: vi.fn(async (path: string) => store.has(path)) },
 		};
 
 		const workspace: MockWorkspace = {
@@ -175,7 +177,8 @@ describe('IntakeModule', () => {
 				getSettings: () => settings,
 				notifications: notifications as unknown as NotificationManager,
 			}),
-			deps
+			deps,
+			0,
 		);
 		vi.mocked(fetchArticleContent).mockClear();
 		vi.mocked(fetchArticleContent).mockResolvedValue('FETCHED ARTICLE BODY');
@@ -361,10 +364,16 @@ describe('IntakeModule', () => {
 
 			handlers['create'](makeFile('Inbox/bad.md'));
 			await flushDebounce();
+			expect(deps.fireOnFile).toHaveBeenCalledTimes(1);
+
+			store.set('Inbox/bad.md', 'second text');
+			handlers['create'](makeFile('Inbox/bad.md'));
+			await flushDebounce();
 			expect(deps.fireOnFile).toHaveBeenCalledTimes(2);
 			expect(notifications.notifyError).toHaveBeenCalledTimes(1);
 			expect(warn).toHaveBeenCalledTimes(1);
 
+			store.set('Inbox/bad.md', 'third text');
 			handlers['modify'](makeFile('Inbox/bad.md'));
 			await flushDebounce();
 			expect(deps.fireOnFile).toHaveBeenCalledTimes(3);

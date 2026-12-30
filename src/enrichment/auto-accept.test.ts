@@ -136,13 +136,13 @@ describe('EnrichmentModule auto-accept (#228)', () => {
 		vi.restoreAllMocks();
 	});
 
-	function build(shouldAutoAccept: () => boolean): EnrichmentModule {
+	function build(shouldAutoAccept: () => boolean, checkpointManager = createMockCheckpointManager()): EnrichmentModule {
 		return new EnrichmentModule(
 			makeModuleDeps({
 				plugin: mockPlugin as never,
 				getSettings: () => settings,
 				notifications,
-				checkpointManager: createMockCheckpointManager() as never,
+				checkpointManager: checkpointManager as never,
 				registrar: new CommandRegistrar(mockPlugin as never),
 				noteQueue: new NoteOperationQueue(),
 			}),
@@ -210,5 +210,19 @@ describe('EnrichmentModule auto-accept (#228)', () => {
 
 		expect(await mod.acceptProposal(pending.id)).toEqual({ status: 'failed', written: [], reason: 'Source note no longer exists' });
 		expect(await mod.getPendingProposals()).toEqual([]);
+	});
+
+	it('a resumed scan completes when a note disappears before its proposal is applied', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		settings.autoAccept.enrichment = true;
+		applySpy.mockRejectedValueOnce(new Error('ENOENT'));
+		const checkpointManager = createMockCheckpointManager();
+		const mod = build(() => settings.autoAccept.enrichment, checkpointManager);
+		await mod.onload();
+
+		await mod.resumeFromCheckpoint({ id: 'cp', remainingItems: [{ id: 'e', label: '', payload: { filePath: 'notes/ml.md', notePath: 'notes/ml.md' } }] } as never);
+
+		expect(applySpy).toHaveBeenCalledTimes(1);
+		expect(checkpointManager.complete).toHaveBeenCalledTimes(1);
 	});
 });

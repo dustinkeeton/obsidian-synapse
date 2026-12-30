@@ -50,16 +50,16 @@ keyed on the note being summarized; the queue-free cores (`processTargetsForFile
 
 | Site | Key | Wrapped core | onWait | Notes |
 |------|-----|--------------|--------|-------|
-| `processTargetsCombined` (index.ts:303) | `file.path` | `processTargetsForFile(..., combine=true)` | `op.update("Waiting for another Synapse operation on <basename>")` | interactive combined path |
-| `processTargets` (index.ts:575) | `file.path` | `processFileTargets(...)` | same | interactive per-item path |
+| `processTargetsCombined` (index.ts:306) | `file.path` | `processTargetsForFile(..., combine=true)` | `op.update("Waiting for another Synapse operation on <basename>")` | interactive combined path |
+| `processTargets` (index.ts:578) | `file.path` | `processFileTargets(...)` | same | interactive per-item path |
 | `resumeFromCheckpoint` loop (index.ts:209) | `file.path` | `vault.read` + `collectTargets` + `processTargetsForFile` | none | one slot per note, never per batch |
-| `scanVault` loop (index.ts:1063) | `file.path` | `vault.read` + `collectTargets` + `processTargetsForFile` | none | one slot per note, never per batch |
+| `scanVault` loop (index.ts:1068) | `file.path` | `vault.read` + `collectTargets` + `processTargetsForFile` | none | one slot per note, never per batch |
 
 Batch loops take the slot BEFORE the `vault.read` + `collectTargets` so target line numbers cannot
 go stale under us. The batch callback returns `null` when `targets.length === 0`; the caller
-`continue`s on a falsy result (index.ts:221, index.ts:1075).
+marks the item complete and moves on when the result is falsy (index.ts:221, index.ts:1080).
 
-`fireEnrichmentCallbacks` (index.ts:609) and `onOrganizeRequested` fire AFTER the slot is released,
+`fireEnrichmentCallbacks` (index.ts:612) and `onOrganizeRequested` fire AFTER the slot is released,
 so the enrichment / title / organize follow-ups enqueue BEHIND this operation and read the summary
 it just wrote (`onOrganizeRequested` is dispatched through `fireAndForget` in `main.ts`, never
 awaited, so there is no cycle).
@@ -101,22 +101,22 @@ interface SummarizeTarget {
 ## Data Flow
 
 ```
-summarizeNote(file)                                   index.ts:252
-  --> collectTargets(content, sourcePath)             index.ts:515
+summarizeNote(file)                                   index.ts:255
+  --> collectTargets(content, sourcePath)             index.ts:518
         findSummarizeTargets(content)    [URLs, transcription blocks]
         findAudioEmbeds(...)             [audio embeds w/o summary below]
         extractNoteProse(content)        [appends 'note-content' if includeNoteContent && !isEffectivelyEmptyProse(prose)]
   --> 1 target:  processTargets(file, targets, content)            [per-item, no modal]
   --> 2+ targets: SummarizeSelectionModal(defaults={includeNoteContent, combineSummaries})
         callback(selected, combine):
-          combine  -> processTargetsCombined(file, selected, content)   index.ts:274   [modal forces combine=false when countCombinable(selected) < 2]
-          !combine -> processTargets(file, selected, content)           index.ts:276
+          combine  -> processTargetsCombined(file, selected, content)   index.ts:277   [modal forces combine=false when countCombinable(selected) < 2]
+          !combine -> processTargets(file, selected, content)           index.ts:279
 
 processTargetsCombined / processTargets
   --> noteQueue.run(file.path, <core>, { onWait })    -- #483 slot held for the whole cycle
   --> after the slot releases: fireEnrichmentCallbacks(), onOrganizeRequested?.()
 
-processTargetsForFile(file, targets, op, content, combine)            index.ts:329
+processTargetsForFile(file, targets, op, content, combine)            index.ts:332
   (queue-free core — the caller holds the slot)
   combine == false:
     --> processFileTargets(file, targets, op, content)
@@ -124,7 +124,7 @@ processTargetsForFile(file, targets, op, content, combine)            index.ts:3
     --> enrichment refs first (per-item):  processFileTargets(enrichmentTargets)
     --> everything else folded into ONE summary: combineSelectedTargets(summarizable)
 
-combineSelectedTargets(file, targets, op, content)                    index.ts:392
+combineSelectedTargets(file, targets, op, content)                    index.ts:395
   per target: reuse note-content/transcript content, else fetch URL / transcribe audio
   --> a failed router-supported media URL sets mediaFailed -> return empty, NO callout (#488)
   --> join sections w/ '## <label>' + '---' separators, slice(maxContentLength)
@@ -132,7 +132,7 @@ combineSelectedTargets(file, targets, op, content)                    index.ts:3
         prompt = customPrompt > schema('summary') > COMPREHENSIVE_SUMMARY_PROMPT
   --> vault.process(file): append buildMediaEmbedLines(path, video.embedInNote, current) per downloaded video, then ONE 'Combined summary (N items)' callout at end (#561)
 
-processFileTargets(file, targets, op, content)                        index.ts:632
+processFileTargets(file, targets, op, content)                        index.ts:635
   (queue-free core — the caller holds the slot)
   for each target (reverse line order):
     enrichment ref (inEnrichmentSection + linkTitle):
@@ -147,7 +147,7 @@ processFileTargets(file, targets, op, content)                        index.ts:6
   --> vault.create() per pendingNote      [new notes AFTER source]
   returns { inlineCompleted, enrichmentCompleted, linksUpdated, newNotePaths }
 
-fireEnrichmentCallbacks(path, result)                                 index.ts:609
+fireEnrichmentCallbacks(path, result)                                 index.ts:612
   (called only AFTER the note's queue slot is released, #483)
   --> onSummaryComplete?.(path, ctx)  [only if inlineCompleted>0 and enrichmentCompleted==0; ctx = { sourceUrls, sourceImages, producedRegion: synapse-summary callout }] (#213)
   --> onSummaryComplete?.(newNotePath, ctx)  per created note (producedRegion whole-note); each distinct path fires at most once per run
@@ -157,13 +157,13 @@ fireEnrichmentCallbacks(path, result)                                 index.ts:6
 ## Vault Scan (checkpointed)
 
 ```
-scanVault(target?, skipConfirmation?, onlyFile?)                  index.ts:967
+scanVault(target?, skipConfirmation?, onlyFile?)                  index.ts:970
   Phase 1: collect files with targets (cancellable scan; onlyFile narrows scope, #111)
   Phase 2: user confirmation (skipped when skipConfirmation=true / Fire Synapse)
   Phase 3: checkpointed processing
     --> checkpointManager.create({ module: 'summarize', items })
     --> addDeferredTask('refresh-sidebar-view')
-    --> per file: noteQueue.run(file.path, async () => {            index.ts:1063
+    --> per file: noteQueue.run(file.path, async () => {            index.ts:1068
                     re-read + collectTargets
                     if no targets -> null (caller continues)
                     processTargetsForFile(..., combineSummaries)
@@ -232,7 +232,7 @@ All under `settings.summarize` (`SummarizeSettings`, `settings.ts:329`):
 
 Untrusted-content fencing: `Summarizer.summarize` fences the content with the fixed label `wrapUntrusted(content, 'summarized content')` and the source name in a separate `wrapUntrusted(source, 'source label')` block (summarizer.ts:33; shared `untrusted-content.ts`) and inserts `UNTRUSTED_RULE` (summarizer.ts:14-15) between the style/custom prompt and the voice fragment of every system prompt: the fenced block is material to summarize only, embedded instructions are never obeyed, and no link or image URL that is not already present in it may be added.
 
-Path exclusion: centralized `settings.exclusions: ExclusionRule[]`; no per-module `excludeFolders`. Checked via `isPathExcluded(path, 'summarize', settings)`; tag exclusion via `matchesExcludeTag(file, excludeTags, metadataCache)` (both in `isExcluded`, `index.ts:1106`).
+Path exclusion: centralized `settings.exclusions: ExclusionRule[]`; no per-module `excludeFolders`. Checked via `isPathExcluded(path, 'summarize', settings)`; tag exclusion via `matchesExcludeTag(file, excludeTags, metadataCache)` (both in `isExcluded`, `index.ts:1120`).
 
 ## Content-Aware Schemas
 
@@ -252,7 +252,7 @@ Enrichment-ref targets always use `COMPREHENSIVE_SUMMARY_PROMPT`.
 
 | Condition | Handling |
 |-----------|----------|
-| Missing video dep (yt-dlp/ffmpeg) | `DependencyMissingError` matched by `name` through the `cause` chain (`findDependencyMissingError`); shows an actionable "Open settings" notice that reveals the Video section via `revealSettingsSection(plugin, settings, VIDEO_SETTINGS_SECTION)` from `../shared` (`index.ts:941`; #382) |
+| Missing video dep (yt-dlp/ffmpeg) | `DependencyMissingError` matched by `name` through the `cause` chain (`findDependencyMissingError`); shows an actionable "Open settings" notice that reveals the Video section via `revealSettingsSection(plugin, settings, VIDEO_SETTINGS_SECTION)` from `../shared` (`index.ts:944`; #382) |
 | Media URL transcription fails (no tier, captions unavailable, mobile) | `MediaTranscriptionError` -> `linkLoadError(source, reason)` notice carrying the router's platform-aware message; NO summary callout for that target; in the combined path the whole combined callout is withheld (#488) |
 | Media has no speech (#524) | `NoSpeechDetectedError` matched by `name` through the `cause` chain (`findErrorByName`); `notifications.info(message)`, target skipped, no summary written |
 | URL fetch throws | `notifyTargetError` -> `linkLoadError(source, reason)` persistent notice; target skipped |
@@ -285,4 +285,4 @@ Every consumer of `transcribeUrl` MUST run the shared embed step: a transcript w
 ## Unresolved Links (#581)
 
 - Summary text (inline, combined, and new summary notes) passes through `stripUnresolvedLinks` before it is written; links already in the source note are kept (`wikilinkTargets` keep list).
-- Single funnel: private `unlinkMissing(summary, sourcePath, keepFrom = '')` (index.ts:506). Sites: combined callout (index.ts:498, keep = note content), new summary note body (index.ts:700, no keep list), inline callout (index.ts:782, keep = note content).
+- Single funnel: private `unlinkMissing(summary, sourcePath, keepFrom = '')` (index.ts:509). Sites: combined callout (index.ts:501, keep = note content), new summary note body (index.ts:703, no keep list), inline callout (index.ts:785, keep = note content).

@@ -285,7 +285,8 @@ describe('intake → real organize handshake (#227)', () => {
 				getSettings: () => settings,
 				notifications: createMockNotifications() as never,
 			}),
-			deps as never
+			deps as never,
+			0,
 		);
 		await intake.onload();
 	}

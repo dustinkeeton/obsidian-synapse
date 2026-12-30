@@ -59,6 +59,8 @@ vi.mock('../shared', async () => ({
 	...(await vi.importActual<typeof import('../shared/note-operation-queue')>('../shared/note-operation-queue')),
 	...(await vi.importActual<typeof import('../shared/prose-reduction')>('../shared/prose-reduction')),
 	...(await vi.importActual<typeof import('../shared/media-embed')>('../shared/media-embed')),
+	...(await vi.importActual<typeof import('../shared/vanished-note')>('../shared/vanished-note')),
+	settleOnThrow: (await vi.importActual<typeof import('../shared/notifications')>('../shared/notifications')).settleOnThrow,
 	FolderPickerModal: vi.fn(),
 	findAudioEmbeds: vi.fn().mockReturnValue([]),
 	getMarkdownFiles: vi.fn().mockReturnValue([]),
@@ -114,13 +116,13 @@ describe('SummarizeModule media URLs (#488)', () => {
 	let settings: typeof DEFAULT_SETTINGS;
 	let noteContent: string;
 
-	function build(transcribeUrl?: TranscribeUrlFn): SummarizeModule {
+	function build(transcribeUrl?: TranscribeUrlFn, checkpoints = createMockCheckpointManager()): SummarizeModule {
 		return new SummarizeModule(
 			makeModuleDeps({
 				plugin: mockPlugin as unknown as Plugin,
 				getSettings: () => settings,
 				notifications: notifications as unknown as NotificationManager,
-				checkpointManager: createMockCheckpointManager() as unknown as CheckpointManager,
+				checkpointManager: checkpoints as unknown as CheckpointManager,
 				registrar: new CommandRegistrar(
 					mockPlugin as unknown as ConstructorParameters<typeof CommandRegistrar>[0],
 				),
@@ -232,6 +234,52 @@ describe('SummarizeModule media URLs (#488)', () => {
 		expect(noteContent).toContain('Combined summary (2 items)');
 		expect(noteContent).not.toContain(TRANSCRIPT);
 		expect(notifications.error).not.toHaveBeenCalled();
+	});
+
+	describe('a note that fails mid-scan', () => {
+		const settle = async (exists: boolean) => {
+			const files = ['notes/a.md', 'notes/b.md'].map((path) => new TFile(path) as unknown as ObsidianTFile);
+			vi.mocked(getMarkdownFiles).mockReturnValue(files);
+			const checkpoints = createMockCheckpointManager();
+			(mockPlugin.app.vault as unknown as { adapter: unknown }).adapter = { exists: vi.fn().mockResolvedValue(exists) };
+			module = build(vi.fn().mockResolvedValue({ text: TRANSCRIPT }), checkpoints);
+			let failedOnce = false;
+			const read = mockPlugin.app.vault.read.getMockImplementation()!;
+			mockPlugin.app.vault.read.mockImplementation(async (file) => {
+				const { path } = file as ObsidianTFile;
+				if (path === 'notes/a.md' && checkpoints.create.mock.calls.length > 0 && !failedOnce) {
+					failedOnce = true;
+					throw new Error('ENOENT: no such file or directory');
+				}
+				return read(file);
+			});
+			await module.scanVault(undefined, true);
+			return checkpoints;
+		};
+
+		it('is skipped when it is gone, and the operation completes', async () => {
+			vi.spyOn(console, 'warn').mockImplementation(() => {});
+			const checkpoints = await settle(false);
+			expect(checkpoints.complete).toHaveBeenCalledTimes(1);
+			expect(checkpoints.completeItem).toHaveBeenCalledTimes(2);
+			expect(notifications._handle.error).not.toHaveBeenCalled();
+		});
+
+		it('settles the toast and stays resumable when the note is still there', async () => {
+			const checkpoints = await settle(true);
+			expect(checkpoints.complete).not.toHaveBeenCalled();
+			expect(notifications._handle.error).toHaveBeenCalledWith(expect.stringContaining('Summarization failed'));
+		});
+	});
+
+	it('settles the toast when the checkpoint cannot be written', async () => {
+		const file = new TFile('notes/video.md') as unknown as ObsidianTFile;
+		vi.mocked(getMarkdownFiles).mockReturnValue([file]);
+		const checkpoints = createMockCheckpointManager();
+		checkpoints.create.mockRejectedValue(new Error('disk full'));
+		module = build(vi.fn().mockResolvedValue({ text: TRANSCRIPT }), checkpoints);
+		await expect(module.scanVault(undefined, true)).rejects.toThrow('disk full');
+		expect(notifications._handle.error).toHaveBeenCalledWith('Summarization failed -- disk full');
 	});
 
 	describe('downloaded media embeds (#561)', () => {

@@ -191,6 +191,7 @@ src/
 │   └── index.ts            #   Barrel export
 │
 ├── intake/                 # Inbox watcher: auto-process dropped notes (#111)
+│   ├── claim.ts            #   Per-device claim, so two synced devices don't process one note
 │   ├── intake-dispatcher.ts#   Route a note (article / media / general); bareUrl() reused by adoption
 │   ├── settings-section.ts #   Settings accordion incl. adoptSharedCaptures (#455)
 │   ├── types.ts            #   Route + IntakeDeps types, processed-flag constants
@@ -337,6 +338,7 @@ src/
 │   ├── data-folder-migration.ts # migrateDataFolder — one-time .auto-notes → .synapse rename (#496)
 │   ├── settings-migrations.ts # Version-stamped migration runner (#93): migrateSettings/readSettingsVersion/CURRENT_SETTINGS_VERSION (now 8)
 │   ├── hash-utils.ts       #   hashString/contentKey — dependency-free input-keyed hashing for idempotency (#395)
+│   ├── vanished-note.ts    #   runUnlessGone(): a batch skips a note that disappears mid-run
 │   ├── untrusted-content.ts#   wrapUntrusted() / stripUntrustedMarkers() / UNTRUSTED_CONTENT_POLICY — prompt-injection fence with a per-block random id, used by every AI feature (#398, #620)
 │   ├── review-action.ts    #   reviewAction() — centralized "Review" completion-toast gate (#366)
 │   ├── node-loader.ts      #   loadNodeModules/assertDesktop/DesktopOnlyError/shellEnv — the ONE guarded Node-builtin site
@@ -579,9 +581,10 @@ graph TB
     Guard --> Debounce["Per-path debounce<br/>(wait for note to settle)"]
     Debounce --> Adopt{"Outside the intake folder?"}
     Adopt -->|"yes — bare media/article URL"| Move0["Move into intake folder, re-queue"]
-    Adopt -->|no| Idem{"Already has<br/>synapse-processed flag?"}
-    Idem -->|Yes| Skip["Skip (idempotent)"]
-    Idem -->|No| Bare{"Body is essentially<br/>one bare URL?"}
+    Adopt -->|no| Idem{"Already stamped, or<br/>held by another device?"}
+    Idem -->|Yes| Skip["Skip (a held note is<br/>checked again later)"]
+    Idem -->|No| Claim["Claim the note for this device,<br/>wait 15 s for sync, check again"]
+    Claim --> Bare{"Body is essentially<br/>one bare URL?"}
     Bare -->|"no — general / mixed / text"| Fire["deps.fireOnFile(note)<br/>(full pipeline on one note)"]
     Bare -->|yes| Classify{"Classify URL"}
     Classify -->|article| Article["Fetch article content<br/>+ deps.fireOnFile(note)"]
@@ -597,6 +600,7 @@ graph TB
 
 - **Settle-then-process.** A per-path debounce waits until the note stops changing, so notes aren't reprocessed mid-edit.
 - **Idempotency.** A `synapse-processed` frontmatter flag is stamped *before* any relocation, so the move's rename echo can't trigger reprocessing.
+- **One device per note.** Devices syncing one vault all see a new note. Each writes a `synapse-processing-<device id>` property, waits 15 s for sync, and goes on only if its claim is the earliest. The stamp removes the claims; a failed run releases its own, so another device can try. A claim older than 30 minutes no longer counts.
 - **Leaf of the graph.** Intake imports only `obsidian`, `shared`, and the `SynapseSettings` interface; the pipeline and URL transcription arrive via injected `IntakeDeps` (`fireOnFile`, `transcribeUrlToNote`).
 - **Media branch.** `transcribeUrlToNote` (`transcription.appendUrlTranscript`, wired in `main.ts:74-78`) runs the URL tier router, appends the transcript block, then the full pipeline runs. It **rethrows on failure** so the note stays un-stamped and retriable — on mobile, a TikTok/Instagram URL has no tier, and a synced desktop vault's watcher finishes it. A **no-speech** result is different: it is final, so the note is stamped rather than re-downloaded on every catch-up (#524).
 - **Startup catch-up scan (#462).** Events never fire for notes that synced in while Obsidian was closed or whose earlier run threw. So `onload` arms a one-shot scan 7 s after layout is ready (after the 3 s checkpoint and 5 s update checks): un-stamped notes inside the intake folder are queued oldest-first, at most 10 per session, staggered 2 s apart so a backlog never bursts AI calls. Paths already pending are left alone. A note that keeps failing toasts once per session; repeats only log.

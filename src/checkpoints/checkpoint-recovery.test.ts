@@ -106,14 +106,14 @@ describe('CheckpointRecoveryModule', () => {
 		expect(deps.refreshView).not.toHaveBeenCalled();
 	});
 
-	it('checkForIncomplete: no-op when nothing is interrupted', async () => {
+	it('checkForIncomplete: only cleans up old records when nothing is interrupted', async () => {
 		const { deps, notifications, checkpointManager } = makeDeps();
 		await new CheckpointRecoveryModule(deps).checkForIncomplete();
 		expect(notifications.confirm).not.toHaveBeenCalled();
-		expect(checkpointManager.cleanup).not.toHaveBeenCalled();
+		expect(checkpointManager.cleanup).toHaveBeenCalledTimes(1);
 	});
 
-	it('checkForIncomplete: prompts with progress labels, opens the manager on Review, then cleans up', async () => {
+	it('checkForIncomplete: prompts with progress labels, and opens the manager on Review', async () => {
 		const { deps, notifications, checkpointManager } = makeDeps();
 		checkpointManager.listIncomplete.mockResolvedValue([makeCheckpoint()]);
 		notifications.confirm
